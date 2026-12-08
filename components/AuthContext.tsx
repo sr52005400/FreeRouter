@@ -9,9 +9,7 @@ import {
 } from 'firebase/auth';
 import { doc, getDocFromServer, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import {
-  auth,
-  db,
-  googleProvider,
+  getFirebaseClient,
   handleFirestoreError,
   OperationType,
   testFirestoreConnection,
@@ -64,11 +62,12 @@ function syncUserProfileDocument(user: User): Promise<void> {
 
   const run = (async () => {
     const userPath = `users/${user.uid}`;
-    const ref = doc(db, 'users', user.uid);
     const displayName = (user.displayName || user.email!.split('@')[0] || 'Contributor').slice(0, 120);
     const photoURL = user.photoURL ? user.photoURL.slice(0, 512) : undefined;
 
     try {
+      const { db } = await getFirebaseClient();
+      const ref = doc(db, 'users', user.uid);
       const snap = await getDocFromServer(ref);
       if (!snap.exists()) {
         await setDoc(ref, {
@@ -108,19 +107,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
-    void testFirestoreConnection();
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
 
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      setLoading(false);
-      if (nextUser) {
-        void syncUserProfileDocument(nextUser).catch((err) => {
-          console.error('Failed to sync user profile:', err);
+    void getFirebaseClient()
+      .then(({ auth }) => {
+        if (!active) return;
+        void testFirestoreConnection();
+        unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+          setUser(nextUser);
+          setLoading(false);
+          if (nextUser) {
+            void syncUserProfileDocument(nextUser).catch((err) => {
+              console.error('Failed to sync user profile:', err);
+            });
+          }
         });
-      }
-    });
+      })
+      .catch((err) => {
+        if (!active) return;
+        console.error('Failed to initialize auth:', err);
+        setLoading(false);
+      });
 
-    return () => unsubscribe();
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
   }, []);
 
   const signInWithGoogle = useCallback(() => {
@@ -133,6 +146,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const run = (async () => {
       try {
+        const { auth, googleProvider } = await getFirebaseClient();
         const result = await signInWithPopup(auth, googleProvider);
         if (result.user) {
           await syncUserProfileDocument(result.user);
@@ -154,11 +168,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const signOut = useCallback(async () => {
     setAuthError(null);
+    const { auth } = await getFirebaseClient();
     await firebaseSignOut(auth);
   }, []);
 
   const getIdToken = useCallback(
     async (forceRefresh = false): Promise<string | null> => {
+      const { auth } = await getFirebaseClient();
       if (!auth.currentUser) return null;
       return auth.currentUser.getIdToken(forceRefresh);
     },

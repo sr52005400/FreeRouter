@@ -150,13 +150,15 @@ async function probeUpstreamModels(
       errorMessage: null,
     };
   } catch (err) {
+    const rawMsg =
+      err instanceof Error ? err.message : 'Unable to reach upstream /models endpoint.';
     return {
       ok: false,
       authRejected: false,
       statusCode: null,
       latencyMs: Date.now() - startedAt,
       discoveredModels: [],
-      errorMessage: err instanceof Error ? err.message : 'Unable to reach upstream /models endpoint.',
+      errorMessage: sanitizeUpstreamError(502, rawMsg),
     };
   }
 }

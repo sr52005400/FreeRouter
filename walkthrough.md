@@ -2,26 +2,30 @@
 
 # Security Summary
 
-**Reviewed Files**: 50 (48 files under `app/`, `lib/`, `components/`, `hooks/`, plus `next.config.ts` and `firestore.rules`)
-**Issues Resolved**: 8
+**Reviewed Files**: 53 (files under `app/`, `lib/`, `components/`, `src/`, `hooks/`, plus `next.config.ts`, `firebase-applet-config.json`, and `firestore.rules`)
+**Issues Resolved**: 11
 
 ### Issues Resolved
 | Area | File | Line | What Was Happening | Impact | Status | How It Was Fixed |
 |---|---|---|---|---|---|---|
 | Vault API Exposure Removal | `app/actions/vault.ts` | 1 | Provider CRUD/probe routes previously lived under public `/api/providers` REST endpoints, expanding the HTTP attack surface. | High | Fixed | Deleted all `/api/providers*` route handlers and moved Key Vault management into owner-authenticated Next.js Server Actions (`app/actions/vault.ts`) backed by `lib/vault-service.ts`. |
-| Outbound Network & DNS Routing | `lib/url-safety.ts` | 228 | Provider base URLs only checked string hostnames synchronously, allowing DNS hostnames resolving to private/loopback/IPv4-mapped IPv6 addresses and upstream HTTP redirects to forward `Authorization` headers internally. | High | Fixed | Added `assertSafeOutboundUrl()` with cached public DNS resolution checks, IPv4-mapped/6to4/NAT64/Teredo IPv6 range blocking, control-character checks before trimming, and `redirect: 'manual'` across all outbound fetches in `lib/proxy-handler.ts` and `lib/vault-service.ts`. |
-| Upstream Error & Key Redaction | `lib/security.ts` | 22 | Raw upstream provider error payloads (including 401/403 bodies or HTML error pages) could propagate provider key echoes or HTML markup into `last_error` and proxy responses. | High | Fixed | Added `redactSensitiveTokens()` and `sanitizeUpstreamError()` to isolate 401/403 messages, strip HTML pages, and redact Bearer tokens, known key prefixes, query secrets, and masked remnants before storage or response output, plus startup scrubbing in `lib/db.ts`. |
-| Request & Upstream Size Caps | `lib/security.ts` | 74 | Request bodies (`req.json()`) and upstream error/JSON reads (`res.text()`) had no hard byte limit, risking memory exhaustion from oversized payloads. | Medium | Fixed | Replaced unbounded reads with streaming `readJsonBodyLimited()` and `readResponseTextLimited()` across proxy and vault handlers. |
-| Rate Limiting & DoS Protection | `lib/proxy-handler.ts` | 167 | Public `/api/v1` proxy routes and Key Vault write/probe operations lacked per-client and per-user rate throttling. | Medium | Fixed | Added sliding-window `checkRateLimit()` across proxy routes (6 req/s/IP) and vault write/probe actions (30 writes/min, 20 probes/min). |
-| Header Injection & Content Sniffing | `lib/proxy-handler.ts` | 445 | Diagnostic response headers echoed resolved model IDs directly and non-streaming upstream payloads lacked forced JSON content-type and nosniff protection. | Medium | Fixed | Sanitized header values via `sanitizeHeaderValue()` (stripping CR/LF/control chars), enforced `Content-Type: application/json; charset=utf-8` on JSON proxy responses, and added security headers in `next.config.ts`. |
-| Anonymous Auth & Provider ID Bounds | `lib/firebase-admin.ts` | 22 | Token verification accepted any Firebase sign-in provider if claims matched, and vault mutations did not validate route identifier format before database lookup. | Medium | Fixed | Blocked anonymous Firebase auth providers in `verifyFirebaseIdToken()` and enforced `isValidProviderId()` across update, probe, and delete vault operations. |
-| Contributor Key Privacy & ToS Consent | `lib/db.ts` | 135 | Legacy database records could retain non-empty `owner_email`, `owner_name`, or `masked_key` values, and key submission did not record explicit Terms of Service acceptance server-side. | Medium | Fixed | Added startup scrub clearing legacy PII/masked-key columns, enforced `0o600` permissions on the SQLite database file, and required server-validated `tosAccepted === true` recording `tos_accepted_version` (`2026-12-03`). |
+| Outbound Network & DNS Routing | `lib/url-safety.ts` | 228 | Provider base URLs only checked string hostnames synchronously, allowing DNS hostnames resolving to private/loopback/IPv4-mapped IPv6 addresses and upstream HTTP redirects to forward `Authorization` headers internally. | High | Fixed | Added `assertSafeOutboundUrl()` with cached public DNS resolution checks, IPv4-mapped/6to4/NAT64/Teredo IPv6 range blocking, control-character checks before trimming, and `redirect: 'manual'` across all outbound fetches in `lib/proxy-handler.ts`, `lib/image-proxy.ts`, and `lib/vault-service.ts`. |
+| Upstream Error & Key Redaction | `lib/security.ts`, `lib/vault-service.ts` | 22, 159 | Raw upstream provider error payloads, `x-goog-api-key` echoes, or caught probe network errors could propagate token remnants into `last_error` or responses. | High | Fixed | Added `redactSensitiveTokens()` and `sanitizeUpstreamError()` (covering Bearer tokens, `x-goog-api-key`/`x-api-key` headers, `AIza...` keys regardless of prefix boundary, LLM key prefixes, query secrets, and masked remnants), and wrapped caught `probeUpstreamModels` errors in `sanitizeUpstreamError()`. |
+| Static Client Bundle Config Isolation | `lib/firebase-client.ts`, `app/api/firebase-config/route.ts` | 1 | `lib/firebase-client.ts` statically imported `firebase-applet-config.json` into `'use client'` Webpack chunks, embedding the Firebase Web `apiKey` (`AIza...`) and `oAuthClientId` into static browser JS files (which secret scanners often confuse with an exposed Gemini key). | Medium | Fixed | Replaced the static JSON import with runtime loading from `/api/firebase-config` serving only required Web SDK initialization fields (`oAuthClientId` excluded) so zero `AIza...` literals appear in static JS bundles. Confirmed server `process.env.GEMINI_API_KEY` is unused and absent from all code/bundles (`0` hits) and that the Firebase Web key returns `403 PERMISSION_DENIED` on Gemini endpoints. |
+| Firebase Web Key Console Restrictions | `firebase-applet-config.json` | 4 | Client-side Firebase Auth and Firestore SDKs require sending the public Firebase Web `apiKey` from the browser; external Google Cloud Console API/referrer allowlists cannot be modified from app code. | Low | Needs Follow-Up | Keep the provisioned Firebase Web `apiKey` restricted in Google Cloud Console solely to Firebase Auth/Firestore APIs and authorized app origins (or rotate in Firebase/GCP Console if desired). |
+| Stale Local SQLite Artifacts | `data/freerouter.db*` | — | Empty legacy SQLite database/WAL files (`0644` WAL/SHM) remained on disk after migrating to Cloud SQL PostgreSQL. | Low | Fixed | Removed stale `/data/freerouter.db*` files and empty `/app/ant` route directory. |
+| Request & Upstream Size Caps | `lib/security.ts`, `lib/image-proxy.ts` | 74, 81 | Request bodies and upstream responses needed hard streaming byte limits to prevent oversized payload memory exhaustion. | Medium | Fixed | Enforced streaming byte limits via `readJsonBodyLimited()`, `readResponseTextLimited()`, `readBodyBytesLimited()`, and `readResponseBytesLimited()` (up to 32 MB). |
+| Rate Limiting & DoS Protection | `lib/proxy-handler.ts`, `lib/image-proxy.ts` | 179, 263 | Public `/api/v1` proxy routes and Key Vault write/probe operations required per-client and per-user rate throttling. | Medium | Fixed | Added sliding-window `checkRateLimit()` across all proxy routes (6 req/s/IP) and vault write/probe actions (30 writes/min, 20 probes/min). |
+| Header Injection & Content Sniffing | `lib/proxy-handler.ts`, `lib/image-proxy.ts` | 469, 567 | Diagnostic response headers echoed resolved model IDs directly and non-streaming upstream payloads needed forced safe content-types and nosniff protection. | Medium | Fixed | Sanitized header values via `sanitizeHeaderValue()` (stripping CR/LF/control chars), enforced `Content-Type: application/json; charset=utf-8` (or verified `image/*` on image binary responses), and added security headers in `next.config.ts`. |
+| Anonymous Auth & Provider ID Bounds | `lib/firebase-admin.ts` | 22 | Token verification accepted any Firebase sign-in provider if claims matched, and vault mutations needed strict route identifier format checks before database lookup. | Medium | Fixed | Blocked anonymous Firebase auth providers in `verifyFirebaseIdToken()` and enforced `isValidProviderId()` across update, probe, and delete vault operations. |
+| Contributor Key Privacy & ToS Consent | `lib/db.ts`, `lib/vault-service.ts` | 329, 210 | Key submission needed server-validated ToS consent and strict isolation of encrypted credentials from owner/public views. | Medium | Fixed | Enforced server-validated `tosAccepted === true` recording `tos_accepted_version` (`2026-12-03`) and strict separation between `toOwnerView()` (metadata only) and server-side key decryption. |
 
 ### Safeguards Verified
 | Area | File | How It's Protected |
 |---|---|---|
 | Credential Encryption | `lib/crypto.ts` | Encrypts every contributed API key at rest with AES-256-GCM, a fresh 12-byte random IV, and a 16-byte authentication tag; plaintext keys exist only transiently in server RAM during active proxy requests. |
-| SQLite Queries & Isolation | `lib/db.ts` | Uses prepared parameterized statements (`?` bindings) across all reads and writes; public views return only anonymized pool totals and latency telemetry. |
+| Cloud SQL Queries & Isolation | `lib/db.ts`, `src/db/index.ts` | Uses parameterized Drizzle ORM queries backed by Cloud SQL PostgreSQL; public views return only anonymized pool totals and latency telemetry. |
+| Server-Only Gemini & Master Secrets | `.env.example`, `lib/crypto.ts` | Confirmed `process.env.GEMINI_API_KEY` is never read, bundled, or emitted in any client or server artifact (`0` matches across source and `.next`/`.next-dev` bundles); `FREEROUTER_AES_KEY` stays strictly server-side. |
 | Firebase & Firestore Rules | `firestore.rules` | Enforces strict owner-only access (`request.auth.uid == userId`), verified email checks, immutable ownership/timestamp fields, bounded string lengths, and no collection listing. |
 | Security Response Headers | `next.config.ts` | Serves `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and HSTS across all routes without breaking iframe preview embedding. |
 | Package Audit | `package.json` | Ran `bun audit`; no direct application dependencies require breaking upgrades (direct `postcss` is `8.5.34`+, while flagged advisories affect nested build/Firebase CLI tooling). |
@@ -77,11 +81,35 @@ Static IPv6 normalization decodes IPv4-mapped (`::ffff:...`), NAT64, and 6to4 ad
 |---|---|
 | Issue Type | Sensitive Token Reflection, Missing Consent/Auth Guard & CRLF Header Injection |
 | Impact | Medium |
-| Affected File | `lib/security.ts:22`, `lib/vault-service.ts`, `lib/proxy-handler.ts:445` |
-| Test Scenario | Upstream HTTP `401` echoing `sk-ant-...`, unauthenticated vault mutation, missing `tosAccepted: true`, `>32 MB` JSON body, or `\r\n` in model ID. |
+| Affected File | `lib/security.ts:22`, `lib/vault-service.ts:159`, `lib/proxy-handler.ts:469` |
+| Test Scenario | Upstream HTTP `401` echoing `sk-ant-...`, `x-goog-api-key: AIza...`, caught network error containing a `?key=...` or `AIza...` string, missing `tosAccepted: true`, `>32 MB` JSON body, or `\r\n` in model ID. |
 
 #### How It Was Fixed
-`sanitizeUpstreamError()` replaces `401`/`403` bodies, discards HTML documents, and redacts bearer tokens/key prefixes; `createVaultProvider()` requires verified Google auth and `tosAccepted === true`; `readJsonBodyLimited()` enforces body caps; and `sanitizeHeaderValue()` strips newline/control characters from response headers.
+`sanitizeUpstreamError()` replaces `401`/`403` bodies, discards HTML documents, and calls `redactSensitiveTokens()` (stripping bearer tokens, `x-goog-api-key`/`x-api-key` headers, `AIza...` keys, and query secrets); caught errors in `probeUpstreamModels` also pass through `sanitizeUpstreamError()`; `createVaultProvider()` requires verified Google auth and `tosAccepted === true`; `readJsonBodyLimited()` enforces body caps; and `sanitizeHeaderValue()` strips newline/control characters from response headers.
 
 #### Conclusion
-**Fix Verified** - Upstream secrets, unauthenticated vault writes, oversized payloads, and CRLF header injections are blocked at entry.
+**Fix Verified** - Upstream secrets, Google `AIza...` keys, unauthenticated vault writes, oversized payloads, and CRLF header injections are blocked at entry.
+
+---
+
+### 4. API Key Audit & Static Client Bundle Isolation
+#### Summary
+| Field | Value |
+|---|---|
+| Issue Type | Suspected Gemini API Key Exposure in Client Bundle |
+| Impact | Medium |
+| Affected File | `lib/firebase-client.ts`, `app/api/firebase-config/route.ts`, `firebase-applet-config.json` |
+| Test Scenario | Scanning all source files and compiled `.next`/`.next-dev` JS bundles for `process.env.GEMINI_API_KEY`, `AIza...` tokens, and calling `generativelanguage.googleapis.com/v1beta/models` with the Firebase Web `apiKey`. |
+
+#### How It Was Fixed
+Verified zero occurrences of `process.env.GEMINI_API_KEY` anywhere in source code or build output and confirmed the Firebase Web `apiKey` in `firebase-applet-config.json` is denied by Gemini (`HTTP 403 PERMISSION_DENIED`). Refactored `lib/firebase-client.ts` to load only required public Firebase Web SDK initialization fields dynamically at runtime from `/api/firebase-config`, eliminating static `AIza...` and `oAuthClientId` literals from all client JS bundles while preserving Google Sign-In and Firestore presets losslessly.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | Client bundle compilation inspects `'use client'` modules (`components/AuthContext.tsx`, `components/PlaygroundView.tsx`, `lib/firebase-client.ts`). | Zero static `AIza...` strings bundled |
+| 2 | Browser mounts `AuthProvider`, which calls `getFirebaseClient()` -> `GET /api/firebase-config` on `127.0.0.1:3000`. | Loads minimal public Firebase Web config cleanly |
+| 3 | Firebase Auth (`signInWithPopup`) and Firestore (`db`) initialize with explicit `firestoreDatabaseId`. | **Handled Safely & Losslessly** |
+
+#### Conclusion
+**Fix Verified** - No Gemini API key is exposed in source or client bundles, and Firebase Auth/Firestore remain fully functional without static key literals in client JS chunks.

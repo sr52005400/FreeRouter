@@ -13,12 +13,14 @@ import {
   sanitizeUpstreamError,
 } from './security';
 
-test('redactSensitiveTokens strips Bearer tokens, LLM API keys, query secrets, and masked remnants', () => {
+test('redactSensitiveTokens strips Bearer tokens, LLM API keys, Google AIza keys, query secrets, and masked remnants', () => {
   const input =
-    'Authorization: Bearer secret_jwt_token_123456 failed for key sk-proj-abc123456789xyz and gsk_9876543210abcdef at https://example.com?api_key=my_secret_value&ok=1 with sk-or-••••abcd';
+    'Authorization: Bearer secret_jwt_token_123456 x-goog-api-key: AIzaSyTestFakeGoogleKey9876543210 failed for key sk-proj-abc123456789xyz, key_AIzaSyAnotherFakeKey1234567890, and gsk_9876543210abcdef at https://example.com?api_key=my_secret_value&ok=1 with sk-or-••••abcd';
 
   const redacted = redactSensitiveTokens(input);
   assert.equal(redacted.includes('secret_jwt_token_123456'), false);
+  assert.equal(redacted.includes('AIzaSyTestFakeGoogleKey9876543210'), false);
+  assert.equal(redacted.includes('AIzaSyAnotherFakeKey1234567890'), false);
   assert.equal(redacted.includes('sk-proj-abc123456789xyz'), false);
   assert.equal(redacted.includes('gsk_9876543210abcdef'), false);
   assert.equal(redacted.includes('my_secret_value'), false);

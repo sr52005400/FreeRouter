@@ -24,7 +24,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
-import { db, handleFirestoreError, OperationType } from '@/lib/firebase-client';
+import { getFirebaseClient, handleFirestoreError, OperationType } from '@/lib/firebase-client';
 import { createSseStreamParser } from '@/lib/sse-parser';
 import type { ActiveView, PublicProviderView, ResolveModelResponse } from '@/lib/types';
 
@@ -184,38 +184,51 @@ export default function PlaygroundView({
       return;
     }
 
+    let active = true;
+    let unsub: (() => void) | undefined;
     const presetsPath = `users/${user.uid}/presets`;
-    const q = query(collection(db, presetsPath), where('userId', '==', user.uid));
-    const unsub = onSnapshot(
-      q,
-      (snapshot) => {
-        const items: SavedPreset[] = snapshot.docs
-          .map((d) => {
-            const data = d.data();
-            const updatedMs =
-              typeof data.updatedAt?.toMillis === 'function' ? data.updatedAt.toMillis() : 0;
-            return {
-              id: d.id,
-              title: String(data.title || 'Preset'),
-              model: String(data.model || 'openai/gpt-4o-mini'),
-              systemPrompt: String(data.systemPrompt || ''),
-              temperature: typeof data.temperature === 'number' ? data.temperature : 0.7,
-              maxTokens: typeof data.maxTokens === 'number' ? data.maxTokens : 1024,
-              updatedMs,
-            };
-          })
-          .sort((a, b) => b.updatedMs - a.updatedMs)
-          .map(({ updatedMs: _ignored, ...rest }) => rest);
-        setPresets(items);
-      },
-      (err) => {
-        if (err instanceof Error && err.message.includes('Missing or insufficient permissions')) {
-          handleFirestoreError(err, OperationType.LIST, presetsPath);
-        }
-      }
-    );
 
-    return () => unsub();
+    void getFirebaseClient()
+      .then(({ db }) => {
+        if (!active) return;
+        const q = query(collection(db, presetsPath), where('userId', '==', user.uid));
+        unsub = onSnapshot(
+          q,
+          (snapshot) => {
+            const items: SavedPreset[] = snapshot.docs
+              .map((d) => {
+                const data = d.data();
+                const updatedMs =
+                  typeof data.updatedAt?.toMillis === 'function' ? data.updatedAt.toMillis() : 0;
+                return {
+                  id: d.id,
+                  title: String(data.title || 'Preset'),
+                  model: String(data.model || 'openai/gpt-4o-mini'),
+                  systemPrompt: String(data.systemPrompt || ''),
+                  temperature: typeof data.temperature === 'number' ? data.temperature : 0.7,
+                  maxTokens: typeof data.maxTokens === 'number' ? data.maxTokens : 1024,
+                  updatedMs,
+                };
+              })
+              .sort((a, b) => b.updatedMs - a.updatedMs)
+              .map(({ updatedMs: _ignored, ...rest }) => rest);
+            setPresets(items);
+          },
+          (err) => {
+            if (err instanceof Error && err.message.includes('Missing or insufficient permissions')) {
+              handleFirestoreError(err, OperationType.LIST, presetsPath);
+            }
+          }
+        );
+      })
+      .catch((err) => {
+        console.warn('Unable to load presets:', err);
+      });
+
+    return () => {
+      active = false;
+      unsub?.();
+    };
   }, [user]);
 
   const activeResolvedPreview = model.trim() ? resolvedPreview : null;
@@ -414,6 +427,7 @@ export default function PlaygroundView({
 
     setSavingPreset(true);
     try {
+      const { db } = await getFirebaseClient();
       await setDoc(doc(db, 'users', user.uid, 'presets', id), {
         id,
         userId: user.uid,
@@ -440,6 +454,7 @@ export default function PlaygroundView({
     if (!user) return;
     const docPath = `users/${user.uid}/presets/${id}`;
     try {
+      const { db } = await getFirebaseClient();
       await deleteDoc(doc(db, 'users', user.uid, 'presets', id));
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, docPath);

@@ -3,9 +3,18 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
 
-interface FirebaseSingleton {
+export interface FirebaseClientConfig {
+  projectId: string;
+  appId: string;
+  apiKey: string;
+  authDomain: string;
+  firestoreDatabaseId: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+}
+
+export interface FirebaseSingleton {
   app: ReturnType<typeof initializeApp>;
   db: ReturnType<typeof getFirestore>;
   auth: ReturnType<typeof getAuth>;
@@ -14,15 +23,35 @@ interface FirebaseSingleton {
 
 const globalForFirebase = globalThis as typeof globalThis & {
   __freerouterFirebase?: FirebaseSingleton;
+  __freerouterFirebasePromise?: Promise<FirebaseSingleton>;
 };
 
-function getFirebaseSingleton(): FirebaseSingleton {
-  if (globalForFirebase.__freerouterFirebase) {
-    return globalForFirebase.__freerouterFirebase;
+async function initFirebaseSingleton(): Promise<FirebaseSingleton> {
+  if (typeof window === 'undefined') {
+    throw new Error('Firebase Web SDK must run in the browser.');
   }
 
-  const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-  const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  const res = await fetch('/api/firebase-config', {
+    method: 'GET',
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new Error('Failed to load Firebase configuration.');
+  }
+
+  const cfg = (await res.json()) as FirebaseClientConfig;
+  const app = getApps().length
+    ? getApp()
+    : initializeApp({
+        apiKey: cfg.apiKey,
+        authDomain: cfg.authDomain,
+        projectId: cfg.projectId,
+        storageBucket: cfg.storageBucket,
+        messagingSenderId: cfg.messagingSenderId,
+        appId: cfg.appId,
+      });
+
+  const db = getFirestore(app, cfg.firestoreDatabaseId);
   const auth = getAuth(app);
   const googleProvider = new GoogleAuthProvider();
   googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -32,7 +61,18 @@ function getFirebaseSingleton(): FirebaseSingleton {
   return singleton;
 }
 
-export const { db, auth, googleProvider } = getFirebaseSingleton();
+export async function getFirebaseClient(): Promise<FirebaseSingleton> {
+  if (globalForFirebase.__freerouterFirebase) {
+    return globalForFirebase.__freerouterFirebase;
+  }
+  if (!globalForFirebase.__freerouterFirebasePromise) {
+    globalForFirebase.__freerouterFirebasePromise = initFirebaseSingleton().catch((err) => {
+      globalForFirebase.__freerouterFirebasePromise = undefined;
+      throw err;
+    });
+  }
+  return globalForFirebase.__freerouterFirebasePromise;
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -65,16 +105,17 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  const currentUser = globalForFirebase.__freerouterFirebase?.auth.currentUser;
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: currentUser?.uid,
+      email: currentUser?.email,
+      emailVerified: currentUser?.emailVerified,
+      isAnonymous: currentUser?.isAnonymous,
+      tenantId: currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],
@@ -91,6 +132,7 @@ export async function testFirestoreConnection(): Promise<void> {
   if (connectionChecked) return;
   connectionChecked = true;
   try {
+    const { db } = await getFirebaseClient();
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {

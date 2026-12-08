@@ -24,12 +24,13 @@ export function redactSensitiveTokens(raw: string): string {
 
   let cleaned = raw;
 
-  // Authorization Bearer tokens
+  // Authorization Bearer tokens and API key header echoes
   cleaned = cleaned.replace(/(Bearer\s+)[A-Za-z0-9._\-+=]{8,}/gi, '$1[REDACTED]');
+  cleaned = cleaned.replace(/((?:x-goog-api-key|x-api-key)\s*[:=]\s*)[^\s,;'"<>]+/gi, '$1[REDACTED]');
 
-  // Common LLM provider key prefixes
+  // Common LLM provider key prefixes (including Google AIza keys without requiring a leading word boundary)
   cleaned = cleaned.replace(
-    /\b(sk-(?:proj-|ant-|or-v1-|live-|test-|svcacct-)?[A-Za-z0-9_-]{8,}|gsk_[A-Za-z0-9]{8,}|xai-[A-Za-z0-9]{8,}|AIza[0-9A-Za-z\-_]{16,}|hf_[A-Za-z0-9]{8,}|fw_[A-Za-z0-9]{8,}|r8_[A-Za-z0-9]{8,}|key-[A-Za-z0-9]{8,}|rk_[A-Za-z0-9_]{8,})\b/g,
+    /(?:AIza[0-9A-Za-z\-_]{16,}|\b(?:sk-(?:proj-|ant-|or-v1-|live-|test-|svcacct-)?[A-Za-z0-9_-]{8,}|gsk_[A-Za-z0-9]{8,}|xai-[A-Za-z0-9]{8,}|hf_[A-Za-z0-9]{8,}|fw_[A-Za-z0-9]{8,}|r8_[A-Za-z0-9]{8,}|key-[A-Za-z0-9]{8,}|rk_[A-Za-z0-9_]{8,})\b)/g,
     '[REDACTED_KEY]'
   );
 
