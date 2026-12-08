@@ -1,0 +1,6 @@
+{
+  "name": "FreeRouter",
+  "description": "Zero-key OpenAI-compatible passthrough proxy with AES-256-GCM encrypted key vault, smart model ID recognition, and health-aware routing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

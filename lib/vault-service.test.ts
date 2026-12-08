@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+process.env.FREEROUTER_USE_MEMORY_DB = '1';
+
+import { recordProviderFailure, resetMemoryStoreForTests } from './db';
+import type { VerifiedUser } from './firebase-admin';
+import {
+  createVaultProvider,
+  deleteVaultProvider,
+  getVaultStateForUser,
+  probeVaultProvider,
+  updateVaultProvider,
+} from './vault-service';
+
+const ALICE: VerifiedUser = {
+  uid: 'uid-alice',
+  email: 'alice@example.com',
+  emailVerified: true,
+  name: 'Alice',
+};
+
+const BOB: VerifiedUser = {
+  uid: 'uid-bob',
+  email: 'bob@example.com',
+  emailVerified: true,
+  name: 'Bob',
+};
+
+const UNVERIFIED: VerifiedUser = {
+  uid: 'uid-unverified',
+  email: 'unverified@example.com',
+  emailVerified: false,
+  name: 'Unverified',
+};
+
+test.beforeEach(() => {
+  resetMemoryStoreForTests();
+});
+
+test('vault service requires verified Google account and Terms of Service acceptance', async () => {
+  const noUser = await createVaultProvider(null, '198.51.100.1', {
+    label: 'Test Node',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: 'sk-valid-key-123456',
+    models: ['gpt-4o'],
+    autoDiscover: false,
+    tosAccepted: true,
+  });
+  assert.equal(noUser.ok, false);
+  if (!noUser.ok) assert.equal(noUser.status, 401);
+
+  const unverified = await createVaultProvider(UNVERIFIED, '198.51.100.1', {
+    label: 'Test Node',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: 'sk-valid-key-123456',
+    models: ['gpt-4o'],
+    autoDiscover: false,
+    tosAccepted: true,
+  });
+  assert.equal(unverified.ok, false);
+  if (!unverified.ok) assert.equal(unverified.status, 403);
+
+  const noTos = await createVaultProvider(ALICE, '198.51.100.1', {
+    label: 'Test Node',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: 'sk-valid-key-123456',
+    models: ['gpt-4o'],
+    autoDiscover: false,
+    tosAccepted: false,
+  });
+  assert.equal(noTos.ok, false);
+  if (!noTos.ok) assert.equal(noTos.status, 400);
+});
+
+test('vault service rejects unsafe internal base URLs and control characters', async () => {
+  const privateUrl = await createVaultProvider(ALICE, '198.51.100.2', {
+    label: 'Localhost Probe',
+    baseUrl: 'https://127.0.0.1/v1',
+    apiKey: 'sk-valid-key-123456',
+    models: ['gpt-4o'],
+    autoDiscover: false,
+    tosAccepted: true,
+  });
+  assert.equal(privateUrl.ok, false);
+  if (!privateUrl.ok) assert.equal(privateUrl.status, 400);
+
+  const controlLabel = await createVaultProvider(ALICE, '198.51.100.2', {
+    label: 'Bad\r\nLabel',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: 'sk-valid-key-123456',
+    models: ['gpt-4o'],
+    autoDiscover: false,
+    tosAccepted: true,
+  });
+  assert.equal(controlLabel.ok, false);
+  if (!controlLabel.ok) assert.equal(controlLabel.status, 400);
+});
+
+test('vault service enforces strict owner isolation across read, update, probe, and delete', async () => {
+  const created = await createVaultProvider(ALICE, '198.51.100.3', {
+    label: 'Alice OpenAI Pool',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: 'sk-alice-secret-key-999999',
+    models: ['gpt-4o', 'gpt-4o-mini'],
+    autoDiscover: false,
+    tosAccepted: true,
+  });
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+
+  const providerId = created.provider.id;
+
+  // Anonymous snapshot never returns contributed routes
+  const anonSnapshot = await getVaultStateForUser(null);
+  assert.equal(anonSnapshot.providers.length, 0);
+  assert.equal(anonSnapshot.stats.totalProviders, 1);
+
+  // Another contributor cannot see, modify, probe, or delete Alice's route
+  const bobSnapshot = await getVaultStateForUser(BOB);
+  assert.equal(bobSnapshot.providers.length, 0);
+
+  const bobUpdate = await updateVaultProvider(BOB, '198.51.100.4', providerId, {
+    status: 'disabled',
+  });
+  assert.equal(bobUpdate.ok, false);
+  if (!bobUpdate.ok) assert.equal(bobUpdate.status, 403);
+
+  const bobProbe = await probeVaultProvider(BOB, '198.51.100.4', providerId);
+  assert.equal(bobProbe.ok, false);
+  if (!bobProbe.ok) assert.equal(bobProbe.status, 403);
+
+  const bobDelete = await deleteVaultProvider(BOB, '198.51.100.4', providerId);
+  assert.equal(bobDelete.ok, false);
+  if (!bobDelete.ok) assert.equal(bobDelete.status, 403);
+
+  // Invalid ID rejected safely
+  const badId = await updateVaultProvider(ALICE, '198.51.100.3', '../bad', { status: 'disabled' });
+  assert.equal(badId.ok, false);
+  if (!badId.ok) assert.equal(badId.status, 400);
+
+  // Owner can pause and delete their own route
+  const alicePause = await updateVaultProvider(ALICE, '198.51.100.3', providerId, {
+    status: 'disabled',
+  });
+  assert.equal(alicePause.ok, true);
+  if (alicePause.ok) assert.equal(alicePause.provider.status, 'disabled');
+
+  const aliceDelete = await deleteVaultProvider(ALICE, '198.51.100.3', providerId);
+  assert.equal(aliceDelete.ok, true);
+  assert.equal((await getVaultStateForUser(ALICE)).providers.length, 0);
+});
+
+test('repeated upstream failures never automatically delete contributed providers', async () => {
+  const created = await createVaultProvider(ALICE, '198.51.100.5', {
+    label: 'Persistent OpenAI Node',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: 'sk-alice-persistent-key-111111',
+    models: ['gpt-4o'],
+    autoDiscover: false,
+    tosAccepted: true,
+  });
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+
+  const providerId = created.provider.id;
+  for (const statusCode of [500, 502, 429, 401, 403, 503]) {
+    await recordProviderFailure(providerId, statusCode, `Simulated HTTP ${statusCode}`);
+  }
+
+  const snapshot = await getVaultStateForUser(ALICE);
+  const found = snapshot.providers.find((p) => p.id === providerId);
+  assert.ok(found, 'provider must never be automatically deleted after failures');
+  assert.equal(found.status, 'cooldown');
+  assert.equal(found.failedRequests, 6);
+});
