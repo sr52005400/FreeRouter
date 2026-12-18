@@ -5,15 +5,20 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   ArrowRight,
+  Check,
+  Copy,
   Gauge,
   KeyRound,
+  Layers,
+  Lock,
   Search,
   Server,
   Sparkles,
   Terminal,
 } from 'lucide-react';
 import AnimatedCounter from './AnimatedCounter';
-import RoutingPipelineCard from './RoutingPipelineCard';
+import { APP_VERSION } from '@/lib/changelog';
+import type { LiveApiModelEntry } from '@/lib/models-list';
 import type {
   ActiveView,
   PoolStats,
@@ -28,14 +33,26 @@ interface OverviewViewProps {
   onNavigate: (view: ActiveView, prefillModel?: string) => void;
 }
 
-const SAMPLE_MODEL_QUERIES = [
-  'gpt-4o',
-  'claude-3.5-sonnet:free',
-  'llama-3.3-70b-instruct',
-  'deepseek-reasoner',
-  'gpt-image-1',
-  'text-embedding-3-small',
-];
+const CAPABILITY_PILLARS = [
+  {
+    title: 'Multi-Protocol API Gateway',
+    description:
+      'Drop-in support for OpenAI Chat Completions, Responses API, Anthropic Messages (/api/v1/messages), Embeddings, and Images (/api/v1/images).',
+    icon: Layers,
+  },
+  {
+    title: 'Smart Routing & Meta-Models',
+    description:
+      'Matches bare, vendor-prefixed, or custom model names across providers and merges equivalent models losslessly under their shortest ID.',
+    icon: Sparkles,
+  },
+  {
+    title: 'Encrypted Key Vault',
+    description:
+      'Upstream keys are sealed with AES-256-GCM at rest, decrypted strictly in server RAM per request, and controlled exclusively by their owner.',
+    icon: Lock,
+  },
+] as const;
 
 export default function OverviewView({
   baseApiUrl,
@@ -43,13 +60,48 @@ export default function OverviewView({
   logs,
   onNavigate,
 }: OverviewViewProps) {
-  const [modelQuery, setModelQuery] = useState('gpt-4o');
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [liveModels, setLiveModels] = useState<LiveApiModelEntry[]>([]);
+  const [modelQuery, setModelQuery] = useState('');
   const [resolvedInfo, setResolvedInfo] = useState<ResolveModelResponse | null>(null);
   const [resolving, setResolving] = useState(false);
 
-  const runModelResolver = async (query: string) => {
+  useEffect(() => {
+    let active = true;
+    const loadModels = async () => {
+      try {
+        const res = await fetch('/api/v1/models');
+        if (!res.ok) return;
+        const json = (await res.json()) as { data?: LiveApiModelEntry[] };
+        if (active && Array.isArray(json.data)) {
+          setLiveModels(json.data);
+        }
+      } catch {
+        // ignore transient network failure
+      }
+    };
+    void loadModels();
+    return () => {
+      active = false;
+    };
+  }, [stats.totalModels, stats.healthyProviders]);
+
+  const handleCopyEndpoint = async () => {
+    try {
+      await navigator.clipboard.writeText(baseApiUrl);
+      setCopiedUrl(true);
+      setTimeout(() => setCopiedUrl(false), 1800);
+    } catch {
+      // clipboard unavailable
+    }
+  };
+
+  const runModelLookup = async (query: string) => {
     const trimmed = query.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      setResolvedInfo(null);
+      return;
+    }
     setResolving(true);
     try {
       const res = await fetch('/api/v1/models/resolve', {
@@ -66,72 +118,58 @@ export default function OverviewView({
     }
   };
 
-  useEffect(() => {
-    let active = true;
-    const initResolve = async () => {
-      try {
-        const res = await fetch('/api/v1/models/resolve', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ model: 'gpt-4o' }),
-        });
-        if (active && res.ok) {
-          const data = (await res.json()) as ResolveModelResponse;
-          setResolvedInfo(data);
-        }
-      } catch {
-        // ignore initial fetch error
-      }
-    };
-    void initResolve();
-    return () => {
-      active = false;
-    };
-  }, []);
+  const filteredModels = modelQuery.trim()
+    ? liveModels.filter((entry) => {
+        const q = modelQuery.trim().toLowerCase();
+        return (
+          entry.id.toLowerCase().includes(q) ||
+          entry.freerouter.display_name.toLowerCase().includes(q) ||
+          entry.freerouter.vendor.toLowerCase().includes(q) ||
+          entry.freerouter.merged_models.some((m) => m.toLowerCase().includes(q))
+        );
+      })
+    : liveModels;
 
   const topMatch = resolvedInfo?.matched_providers[0] ?? null;
   const healthyRatio =
     stats.totalProviders > 0 ? Math.min(1, stats.healthyProviders / stats.totalProviders) : 0;
 
   return (
-    <div className="space-y-12">
+    <div className="space-y-10">
       {/* Hero Section */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch pt-2">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch pt-2">
         <motion.div
-          initial={{ opacity: 0, y: 12 }}
+          initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
-          className="lg:col-span-7 flex flex-col justify-center space-y-7 py-2"
+          transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+          className="lg:col-span-7 flex flex-col justify-center space-y-6 py-2"
         >
-          <div className="space-y-4">
+          <div className="space-y-3.5">
             <p className="text-xs font-medium text-blue-700 tracking-wide">
-              Unified AI Passthrough Gateway · Zero Client API Key Required
+              Open AI Passthrough Gateway · {APP_VERSION} · Zero Client API Key Required
             </p>
-            <h1 className="text-3xl sm:text-4xl lg:text-[44px] font-bold tracking-tight text-slate-950 leading-[1.1] [text-wrap:balance]">
-              Route any AI client through a{' '}
-              <span className="bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent">
-                healthy, AES-encrypted
-              </span>{' '}
-              key pool.
+            <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-tight text-slate-950 leading-[1.12] [text-wrap:balance]">
+              One unified endpoint for{' '}
+              <span className="text-blue-600">every compatible AI model</span>.
             </h1>
             <p className="text-base text-slate-600 leading-relaxed max-w-2xl">
-              Point your SDK or HTTP client to{' '}
-              <code className="text-slate-900 font-medium bg-slate-200/60 px-1.5 py-0.5 rounded">
+              Connect any OpenAI or Anthropic SDK to{' '}
+              <code className="text-slate-900 font-mono text-sm bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200/80">
                 /api/v1
               </code>{' '}
-              for chat, responses, messages, embeddings, or image generation and editing without a
-              client API key. FreeRouter matches compatible models across providers, decrypts
-              credentials strictly in server memory, and fails over automatically.
+              for chat, responses, messages, embeddings, and image generation without managing client
+              keys. FreeRouter merges duplicate models across hosts, routes to healthy providers,
+              and protects contributor credentials with server-side encryption.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-3">
             <motion.button
               type="button"
               whileHover={{ y: -1 }}
               whileTap={{ scale: 0.98 }}
               onClick={() => onNavigate('playground')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 shadow-[0_8px_20px_-8px_rgba(37,99,235,0.65)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 shadow-[0_8px_20px_-8px_rgba(37,99,235,0.55)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Terminal className="w-4 h-4" />
               Open Playground
@@ -157,25 +195,81 @@ export default function OverviewView({
           </div>
         </motion.div>
 
-        {/* Interactive Animated Routing Pipeline & Endpoint Card */}
-        <div className="lg:col-span-5">
-          <RoutingPipelineCard
-            baseApiUrl={baseApiUrl}
-            healthyProviders={stats.healthyProviders}
-            totalModels={stats.totalModels}
-            onNavigate={(view) => onNavigate(view)}
-          />
-        </div>
-      </section>
-
-      {/* 4-Column KPI Strip */}
-      <section aria-label="Pool Metrics" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* Clean Light Quickstart Card */}
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
-          className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs hover:border-slate-300 hover:-translate-y-0.5 transition-all"
+          className="lg:col-span-5 bg-white border border-slate-200/90 rounded-2xl p-6 flex flex-col justify-between space-y-5 shadow-2xs"
         >
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-slate-950">Gateway Quickstart</span>
+              <span className="text-xs font-mono text-emerald-700">Public · No Key Needed</span>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-slate-500">Base API URL</p>
+              <div className="flex items-center justify-between gap-2 bg-slate-50 border border-slate-200/80 rounded-xl px-3.5 py-2.5">
+                <code className="text-xs font-mono text-slate-900 truncate">{baseApiUrl}</code>
+                <button
+                  type="button"
+                  onClick={handleCopyEndpoint}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-950 shrink-0 cursor-pointer"
+                >
+                  {copiedUrl ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span className="text-emerald-700">Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-1 text-xs">
+              <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+                <span className="text-slate-500">Chat &amp; Responses</span>
+                <code className="font-mono text-slate-800">/chat/completions · /responses</code>
+              </div>
+              <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+                <span className="text-slate-500">Anthropic Messages</span>
+                <code className="font-mono text-slate-800">/messages</code>
+              </div>
+              <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+                <span className="text-slate-500">Embeddings &amp; Images</span>
+                <code className="font-mono text-slate-800">/embeddings · /images</code>
+              </div>
+              <div className="flex items-center justify-between py-1.5">
+                <span className="text-slate-500">Model Catalog</span>
+                <code className="font-mono text-slate-800">/models · /models/resolve</code>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
+            <span className="text-slate-500">
+              No global limit · Per-provider quotas &amp; adaptive backoff
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('changelog')}
+              className="font-medium text-blue-700 hover:text-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Changelog →
+            </button>
+          </div>
+        </motion.div>
+      </section>
+
+      {/* 4-Column Pool Metrics Strip */}
+      <section aria-label="Pool Metrics" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Healthy Providers</span>
             <Server className="w-3.5 h-3.5 text-emerald-600" />
@@ -190,53 +284,42 @@ export default function OverviewView({
                 className="h-full bg-emerald-500 origin-left rounded-full"
                 initial={{ scaleX: 0 }}
                 animate={{ scaleX: healthyRatio }}
-                transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+                transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
               />
             </div>
             <p className="text-xs text-slate-500 tabular-nums">
               {stats.degradedProviders} degraded · {stats.cooldownProviders} cooldown
             </p>
           </div>
-        </motion.div>
+        </div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: 0.11, ease: [0.16, 1, 0.3, 1] }}
-          className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs hover:border-slate-300 hover:-translate-y-0.5 transition-all"
-        >
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Discovered Models</span>
+            <span>Available Models</span>
             <Sparkles className="w-3.5 h-3.5 text-blue-600" />
           </div>
           <p className="text-2xl font-bold font-mono tabular-nums text-slate-950">
             <AnimatedCounter value={stats.totalModels} localeFormat />
           </p>
-          <p className="text-xs text-slate-500">Normalized via canonical aliases</p>
-        </motion.div>
+          <p className="text-xs text-slate-500 tabular-nums">
+            {stats.metaModels && stats.metaModels > 0
+              ? `${stats.metaModels} meta-models · ${stats.rawModels ?? stats.totalModels} raw`
+              : 'Live from active providers'}
+          </p>
+        </div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: 0.16, ease: [0.16, 1, 0.3, 1] }}
-          className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs hover:border-slate-300 hover:-translate-y-0.5 transition-all"
-        >
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Avg Upstream Latency</span>
+            <span>Avg Latency</span>
             <Gauge className="w-3.5 h-3.5 text-indigo-600" />
           </div>
           <p className="text-2xl font-bold font-mono tabular-nums text-slate-950">
             <AnimatedCounter value={stats.avgLatencyMs} suffix=" ms" zeroFallback="—" />
           </p>
-          <p className="text-xs text-slate-500">Exponential moving average</p>
-        </motion.div>
+          <p className="text-xs text-slate-500">Measured upstream response time</p>
+        </div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: 0.21, ease: [0.16, 1, 0.3, 1] }}
-          className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs hover:border-slate-300 hover:-translate-y-0.5 transition-all"
-        >
+        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500">
             <span>Proxied Requests</span>
             <Activity className="w-3.5 h-3.5 text-slate-600" />
@@ -244,206 +327,217 @@ export default function OverviewView({
           <p className="text-2xl font-bold font-mono tabular-nums text-slate-950">
             <AnimatedCounter value={stats.totalRequests} localeFormat />
           </p>
-          <p className="text-xs text-slate-500">Automatic multi-key failover</p>
-        </motion.div>
+          <p className="text-xs text-slate-500">Automatic multi-host failover</p>
+        </div>
       </section>
 
-      {/* Interactive Smart Model ID Recognizer */}
-      <motion.section
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.34, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
-        className="bg-white border border-slate-200/90 rounded-2xl p-6 space-y-5 shadow-2xs"
-      >
+      {/* General Platform Overview Pillars */}
+      <section aria-label="Core Platform Architecture" className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {CAPABILITY_PILLARS.map((pillar) => {
+          const Icon = pillar.icon;
+          return (
+            <div
+              key={pillar.title}
+              className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2.5 shadow-2xs"
+            >
+              <div className="inline-flex items-center gap-2.5 text-sm font-semibold text-slate-950">
+                <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 text-slate-700 shrink-0">
+                  <Icon className="w-4 h-4 text-blue-600" />
+                </span>
+                <span>{pillar.title}</span>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">{pillar.description}</p>
+            </div>
+          );
+        })}
+      </section>
+
+      {/* Live Models & Meta-Models Directory */}
+      <section className="bg-white border border-slate-200/90 rounded-2xl p-6 space-y-5 shadow-2xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <h2 className="text-lg font-semibold text-slate-950">Smart Model ID Search</h2>
+            <h2 className="text-lg font-semibold text-slate-950">
+              Active Models &amp; Meta-Models
+            </h2>
             <p className="text-sm text-slate-600">
-              Test how any model identifier resolves across active providers—FreeRouter normalizes
-              naming formats, isolates modalities (chat, embeddings, image), and ranks the closest
-              compatible upstream model.
+              Browse live models hosted across active providers or check how any model ID resolves.
+              Similar models across APIs merge losslessly into a single meta-model using the
+              shortest ID.
             </p>
           </div>
-          <motion.button
+          <button
             type="button"
-            whileTap={{ scale: 0.97 }}
-            onClick={() => onNavigate('playground', modelQuery)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-blue-700 bg-blue-50/80 border border-blue-200 rounded-lg hover:bg-blue-100/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            onClick={() => onNavigate('playground', modelQuery.trim() || liveModels[0]?.id)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200/80 rounded-lg hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Test in Playground
+            Open in Playground
             <ArrowRight className="w-3.5 h-3.5" />
-          </motion.button>
+          </button>
         </div>
 
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            void runModelResolver(modelQuery);
+            void runModelLookup(modelQuery);
           }}
           className="flex flex-col sm:flex-row gap-3"
         >
-          <div className="flex-1">
-            <label htmlFor="smart-model-input" className="sr-only">
-              Model ID to recognize
-            </label>
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                id="smart-model-input"
-                type="text"
-                value={modelQuery}
-                onChange={(e) => setModelQuery(e.target.value)}
-                placeholder="Enter any model ID (e.g. gpt-4o, claude-3.5-sonnet, or gpt-image-1)"
-                className="w-full pl-10 pr-4 py-2.5 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500 focus:bg-white text-slate-900 transition-all"
-              />
-            </div>
+          <div className="flex-1 relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              id="overview-model-search"
+              type="text"
+              value={modelQuery}
+              onChange={(e) => {
+                setModelQuery(e.target.value);
+                if (!e.target.value.trim()) setResolvedInfo(null);
+              }}
+              placeholder="Filter live models or resolve any model ID (e.g. gpt-4o-mini, llama-3.3-70b-versatile)..."
+              className="w-full pl-10 pr-4 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500 focus:bg-white text-slate-900 transition-all"
+            />
           </div>
-          <motion.button
+          <button
             type="submit"
-            whileTap={{ scale: 0.98 }}
-            disabled={resolving}
-            className="px-5 py-2.5 text-sm font-medium text-white bg-slate-950 rounded-xl hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            disabled={resolving || !modelQuery.trim()}
+            className="px-5 py-2.5 text-sm font-medium text-white bg-slate-900 rounded-xl hover:bg-slate-800 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {resolving ? 'Resolving...' : 'Recognize Model'}
-          </motion.button>
+            {resolving ? 'Checking...' : 'Check Route'}
+          </button>
         </form>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="text-slate-500">Try examples:</span>
-          {SAMPLE_MODEL_QUERIES.map((sample) => {
-            const isSelected = modelQuery === sample;
-            return (
-              <button
-                key={sample}
-                type="button"
-                onClick={() => {
-                  setModelQuery(sample);
-                  void runModelResolver(sample);
-                }}
-                className={`px-2.5 py-1 font-mono rounded-lg border transition-all cursor-pointer ${
-                  isSelected
-                    ? 'text-blue-700 bg-blue-50 border-blue-200 font-medium'
-                    : 'text-slate-700 bg-slate-50 border-slate-200/80 hover:bg-slate-100 hover:border-slate-300'
-                }`}
-              >
-                {sample}
-              </button>
-            );
-          })}
-        </div>
 
         <AnimatePresence mode="wait">
           {resolvedInfo && (
             <motion.div
-              key={`${resolvedInfo.parsed.canonicalId}-${topMatch?.provider_id ?? 'none'}`}
-              initial={{ opacity: 0, y: 6 }}
+              key={resolvedInfo.query}
+              initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-              className="border-t border-slate-100 pt-5 space-y-5"
+              transition={{ duration: 0.16 }}
+              className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs"
             >
-              {/* Similarity Confidence Meter */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-500 font-medium">
-                    Unified Search Similarity Confidence
-                  </span>
-                  <span className="font-mono tabular-nums font-semibold text-slate-900">
-                    {topMatch ? `${topMatch.match_score}% match` : '0% (No healthy provider)'}
-                  </span>
-                </div>
-                <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
-                  <motion.div
-                    className={`h-full origin-left rounded-full ${
-                      !topMatch
-                        ? 'bg-amber-400'
-                        : topMatch.match_score >= 80
-                          ? 'bg-emerald-500'
-                          : topMatch.match_score >= 50
-                            ? 'bg-blue-600'
-                            : 'bg-amber-500'
-                    }`}
-                    initial={{ scaleX: 0 }}
-                    animate={{ scaleX: topMatch ? Math.max(0.04, topMatch.match_score / 100) : 0.04 }}
-                    transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                  />
-                </div>
+              <div className="space-y-1">
+                <p className="text-slate-500 font-medium">Requested Model</p>
+                <p className="font-mono font-semibold text-slate-950 break-all">
+                  {resolvedInfo.query}
+                </p>
+                <p className="text-slate-600">
+                  {resolvedInfo.parsed.displayName} · {resolvedInfo.parsed.vendor} ·{' '}
+                  {resolvedInfo.parsed.modality || 'chat'}
+                </p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-5 text-sm">
-                <div className="space-y-1">
-                  <p className="text-xs text-slate-500">Canonical Model ID</p>
-                  <p className="font-mono font-medium text-slate-950 break-all">
-                    {resolvedInfo.parsed.canonicalId}
-                  </p>
-                  <p className="text-xs text-slate-500">
-                    {resolvedInfo.parsed.displayName} · {resolvedInfo.parsed.vendor}
-                  </p>
-                </div>
+              <div className="space-y-1">
+                <p className="text-slate-500 font-medium">Meta-Model Grouping</p>
+                {resolvedInfo.meta_model?.is_meta_model ? (
+                  <>
+                    <p className="font-mono font-semibold text-blue-700 break-all">
+                      {resolvedInfo.meta_model.id}
+                    </p>
+                    <p className="text-slate-600 break-all">
+                      Merges {resolvedInfo.meta_model.merged_models.length} IDs:{' '}
+                      {resolvedInfo.meta_model.merged_models.join(', ')}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-slate-600">Standalone model (single variant in pool)</p>
+                )}
+              </div>
 
-                <div className="space-y-1">
-                  <p className="text-xs text-slate-500">Extracted Modifiers</p>
-                  <p className="font-mono text-xs text-slate-800">
-                    Tags:{' '}
-                    {resolvedInfo.parsed.routingTags.length
-                      ? resolvedInfo.parsed.routingTags.join(', ')
-                      : 'none'}
+              <div className="space-y-1">
+                <p className="text-slate-500 font-medium">Best Active Route</p>
+                {topMatch ? (
+                  <>
+                    <p className="font-semibold text-emerald-700">
+                      {topMatch.provider_label} ({topMatch.match_score}% match)
+                    </p>
+                    <p className="font-mono text-slate-700 break-all">
+                      Upstream ID: {topMatch.upstream_model_id}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-amber-700 font-medium">
+                    No active provider available for this model right now.
                   </p>
-                  <p className="font-mono text-xs text-slate-600">
-                    Quant: {resolvedInfo.parsed.quantization || 'none'} · Stamp:{' '}
-                    {resolvedInfo.parsed.versionStamp || 'none'}
-                  </p>
-                </div>
-
-                <div className="space-y-1">
-                  <p className="text-xs text-slate-500">Inferred Capabilities</p>
-                  <p className="text-xs font-medium text-slate-800">
-                    {resolvedInfo.parsed.capabilities.join(' · ')}
-                  </p>
-                  <p className="text-xs text-slate-500 font-mono tabular-nums">
-                    {resolvedInfo.parsed.modality ? `${resolvedInfo.parsed.modality}` : 'chat'}
-                    {resolvedInfo.parsed.tier ? ` · ${resolvedInfo.parsed.tier}` : ''}
-                    {resolvedInfo.parsed.contextWindow
-                      ? ` · ${resolvedInfo.parsed.contextWindow.toLocaleString()} ctx`
-                      : ' · Dynamic ctx'}
-                    {resolvedInfo.parsed.parameterScale
-                      ? ` · ${resolvedInfo.parsed.parameterScale}`
-                      : ''}
-                  </p>
-                </div>
-
-                <div className="space-y-1">
-                  <p className="text-xs text-slate-500">Healthy Pool Route</p>
-                  {topMatch ? (
-                    <>
-                      <p className="text-xs font-semibold text-emerald-700">
-                        {topMatch.provider_label} ({topMatch.match_score}% match)
-                      </p>
-                      <p className="font-mono text-xs text-slate-600 truncate">
-                        Best match: {topMatch.upstream_model_id}
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <p className="text-xs font-medium text-amber-700">
-                        No healthy provider matched
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        Contribute a compatible key in Key Vault
-                      </p>
-                    </>
-                  )}
-                </div>
+                )}
               </div>
             </motion.div>
           )}
         </AnimatePresence>
-      </motion.section>
 
-      {/* Recent Proxy Logs (Anonymized — no provider identities or keys) */}
+        {filteredModels.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
+            {filteredModels.slice(0, 12).map((entry) => (
+              <div
+                key={entry.id}
+                className="border border-slate-200/80 rounded-xl p-3.5 flex flex-col justify-between gap-2.5 hover:border-slate-300 transition-colors bg-slate-50/40"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <code className="text-xs font-mono font-semibold text-slate-950 break-all">
+                      {entry.id}
+                    </code>
+                    <span className="text-[11px] font-mono text-slate-500 shrink-0 tabular-nums">
+                      {entry.freerouter.healthy_providers}{' '}
+                      {entry.freerouter.healthy_providers === 1 ? 'host' : 'hosts'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    {entry.freerouter.vendor} · {entry.freerouter.modality}
+                    {entry.freerouter.is_meta_model
+                      ? ` · Meta-model (${entry.freerouter.member_count} merged)`
+                      : ''}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 text-xs">
+                  <span className="text-slate-500 truncate font-mono text-[11px]">
+                    {entry.freerouter.is_meta_model
+                      ? entry.freerouter.merged_models.slice(1).join(', ')
+                      : entry.freerouter.capabilities.join(' · ')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('playground', entry.id)}
+                    className="font-medium text-blue-700 hover:text-blue-800 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Chat →
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="border border-dashed border-slate-200 rounded-xl p-6 text-center space-y-2 bg-slate-50/40">
+            <p className="text-sm font-medium text-slate-800">
+              {liveModels.length === 0
+                ? 'No active models in the pool yet'
+                : `No active models match "${modelQuery.trim()}"`}
+            </p>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              {liveModels.length === 0
+                ? 'Add an API key in Key Vault to populate live models and meta-models automatically.'
+                : 'Try clearing your filter or press Check Route to test similarity routing.'}
+            </p>
+            {liveModels.length === 0 && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('vault')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  Add Provider Key
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Recent Proxy Activity */}
       {logs.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-lg font-semibold text-slate-950">Recent Proxy Activity</h2>
+          <h2 className="text-lg font-semibold text-slate-950">Recent Activity</h2>
           <div className="bg-white border border-slate-200/90 rounded-2xl overflow-x-auto shadow-2xs">
             <table className="w-full text-left border-collapse">
               <thead>

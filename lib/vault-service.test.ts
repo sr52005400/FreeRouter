@@ -3,7 +3,7 @@ import test from 'node:test';
 
 process.env.FREEROUTER_USE_MEMORY_DB = '1';
 
-import { recordProviderFailure, resetMemoryStoreForTests } from './db';
+import { recordProviderFailure, recordProviderSuccess, resetMemoryStoreForTests } from './db';
 import type { VerifiedUser } from './firebase-admin';
 import {
   createVaultProvider,
@@ -173,4 +173,69 @@ test('repeated upstream failures never automatically delete contributed provider
   assert.ok(found, 'provider must never be automatically deleted after failures');
   assert.equal(found.status, 'cooldown');
   assert.equal(found.failedRequests, 6);
+});
+
+test('vault service validates optional per-provider rate limits (second/minute/day, 0, and native backoff)', async () => {
+  const invalidNeg = await createVaultProvider(ALICE, '198.51.100.6', {
+    label: 'Invalid Limit Node',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: 'sk-alice-valid-key-222222',
+    models: ['gpt-4o'],
+    autoDiscover: false,
+    tosAccepted: true,
+    rateLimitCount: -5,
+    rateLimitUnit: 'minute',
+  });
+  assert.equal(invalidNeg.ok, false);
+  if (!invalidNeg.ok) assert.equal(invalidNeg.status, 400);
+
+  const created = await createVaultProvider(ALICE, '198.51.100.6', {
+    label: 'Custom Rate Node',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: 'sk-alice-valid-key-333333',
+    models: ['gpt-4o'],
+    autoDiscover: false,
+    tosAccepted: true,
+    rateLimitCount: 120,
+    rateLimitUnit: 'minute',
+  });
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  assert.equal(created.provider.rateLimitCount, 120);
+  assert.equal(created.provider.rateLimitUnit, 'minute');
+
+  // Update to 0 (unlimited / assumes no rate limits)
+  const updatedZero = await updateVaultProvider(ALICE, '198.51.100.6', created.provider.id, {
+    rateLimitCount: 0,
+    rateLimitUnit: 'day',
+  });
+  assert.equal(updatedZero.ok, true);
+  if (updatedZero.ok) {
+    assert.equal(updatedZero.provider.rateLimitCount, 0);
+  }
+
+  // Disable custom rate limit -> native exponential backoff
+  const updatedNative = await updateVaultProvider(ALICE, '198.51.100.6', created.provider.id, {
+    rateLimitCount: null,
+    rateLimitUnit: null,
+  });
+  assert.equal(updatedNative.ok, true);
+  if (updatedNative.ok) {
+    assert.equal(updatedNative.provider.rateLimitCount, null);
+    assert.equal(updatedNative.provider.rateLimitUnit, null);
+  }
+
+  // Consecutive 429s trigger exponential backoff and reset on success
+  await recordProviderFailure(created.provider.id, 429, 'Rate limit 1');
+  await recordProviderFailure(created.provider.id, 429, 'Rate limit 2');
+  const duringBackoff = (await getVaultStateForUser(ALICE)).providers[0];
+  assert.equal(duringBackoff.consecutiveFailures, 2);
+  assert.equal(duringBackoff.status, 'cooldown');
+  assert.ok(duringBackoff.cooldownUntil && duringBackoff.cooldownUntil > Date.now());
+
+  await recordProviderSuccess(created.provider.id, 140);
+  const afterRecovery = (await getVaultStateForUser(ALICE)).providers[0];
+  assert.equal(afterRecovery.consecutiveFailures, 0);
+  assert.equal(afterRecovery.status, 'healthy');
+  assert.equal(afterRecovery.cooldownUntil, null);
 });

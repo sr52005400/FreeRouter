@@ -144,3 +144,28 @@ test('unified search strictly isolates chat, audio, image, moderation, and embed
   assert.equal(fluxParsed.modality, 'image');
   assert.deepEqual(fluxParsed.capabilities, ['image']);
 });
+
+test('model recognizer handles generic OpenAI-compatible API IDs without OpenRouter vendor/model assumptions', () => {
+  const geminiCompat = parseModelId('models/gemini-2.5-flash');
+  assert.equal(geminiCompat.vendor, 'Google');
+  assert.equal(geminiCompat.canonicalId, 'google/gemini-2.5-flash');
+  assert.equal(geminiCompat.normalizedSlug, 'gemini-2.5-flash');
+
+  const hfModel = parseModelId('hf:Qwen/Qwen2.5-72B-Instruct');
+  assert.equal(hfModel.canonicalId, 'qwen/qwen-2.5-72b-instruct');
+  assert.equal(hfModel.vendor, 'Qwen');
+
+  const bedrockClaude = parseModelId('anthropic.claude-3-5-sonnet-20241022-v2:0');
+  assert.equal(bedrockClaude.canonicalId, 'anthropic/claude-3.5-sonnet');
+  assert.equal(bedrockClaude.vendor, 'Anthropic');
+
+  const customBare = parseModelId('local-custom-assistant');
+  assert.equal(customBare.vendor, 'Custom');
+  assert.equal(customBare.canonicalId, 'local-custom-assistant');
+
+  // Smart string similarity matches typo/close bare IDs cleanly
+  const closeMatch = matchModelUnified('nova-14b-instruct', ['nova-14b-chat', 'llama-3.1-8b-instant']);
+  assert.equal(closeMatch.matched, true);
+  assert.equal(closeMatch.upstreamModelId, 'nova-14b-chat');
+  assert.ok(closeMatch.score >= 90);
+});

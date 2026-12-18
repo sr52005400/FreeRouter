@@ -12,16 +12,14 @@ import {
   isModelNotFoundError,
   stripUnsupportedParamsFromError,
 } from './payload-adapter';
+import { APP_VERSION } from './changelog';
 import { PUBLIC_PROXY_CORS_HEADERS } from './proxy-handler';
 import { createConnectAbortSignal } from './proxy-stream';
-import { selectProviderCandidates } from './router-selector';
+import { parseRetryAfterSeconds, selectProviderCandidates } from './router-selector';
 import {
-  PROXY_RATE_LIMIT_MAX_REQUESTS,
-  PROXY_RATE_LIMIT_WINDOW_MS,
   buildRateLimitHeaders,
-  checkRateLimit,
+  checkProviderRateLimit,
   containsControlChars,
-  getClientIp,
   readResponseTextLimited,
   sanitizeHeaderValue,
   sanitizeUpstreamError,
@@ -240,6 +238,7 @@ export function buildImageInfoResponse(): NextResponse {
   return NextResponse.json(
     {
       service: 'FreeRouter Image Generation & Editing Gateway',
+      version: APP_VERSION,
       endpoints: {
         auto_dispatch: '/api/v1/images',
         generations: '/api/v1/images/generations',
@@ -248,8 +247,10 @@ export function buildImageInfoResponse(): NextResponse {
       content_types: ['application/json', 'multipart/form-data'],
       api_key_required: false,
       rate_limit: {
-        requests_per_second: PROXY_RATE_LIMIT_MAX_REQUESTS,
-        window_ms: PROXY_RATE_LIMIT_WINDOW_MS,
+        global_limit: null,
+        mode: 'per_provider_optional_or_native_exponential_backoff',
+        units: ['second', 'minute', 'day'],
+        zero_means_unlimited: true,
       },
     },
     { headers: PUBLIC_PROXY_CORS_HEADERS }
@@ -260,29 +261,13 @@ export async function handleImagePassthrough(
   req: NextRequest,
   mode: ImageProxyMode
 ): Promise<NextResponse> {
-  const rate = checkRateLimit(
-    'v1-proxy',
-    getClientIp(req),
-    PROXY_RATE_LIMIT_MAX_REQUESTS,
-    PROXY_RATE_LIMIT_WINDOW_MS
-  );
-  const rateHeaders = buildRateLimitHeaders(rate);
-  if (!rate.allowed) {
-    return imageErrorResponse(
-      429,
-      `Rate limit exceeded (${PROXY_RATE_LIMIT_MAX_REQUESTS} requests/second). Retry shortly.`,
-      'rate_limit_exceeded',
-      undefined,
-      rateHeaders
-    );
-  }
-
   const replyError = (
     status: number,
     message: string,
     code: string,
-    extra?: Record<string, unknown>
-  ) => imageErrorResponse(status, message, code, extra, rateHeaders);
+    extra?: Record<string, unknown>,
+    extraHeaders?: Record<string, string>
+  ) => imageErrorResponse(status, message, code, extra, extraHeaders);
 
   const rawRead = await readBodyBytesLimited(req, MAX_IMAGE_REQUEST_BYTES);
   if (!rawRead.ok) {
@@ -371,12 +356,35 @@ export async function handleImagePassthrough(
     );
   }
 
-  const maxAttempts = Math.min(3, ranked.length);
+  const maxUpstreamAttempts = 3;
+  let upstreamAttempts = 0;
+  let locallyRateLimitedCount = 0;
+  let minRetryAfterSeconds = 0;
+  let lastRateHeaders: Record<string, string> = {};
   let lastStatus = 502;
   let lastErrorText = 'All upstream image providers failed.';
 
-  for (let i = 0; i < maxAttempts; i++) {
+  for (let i = 0; i < ranked.length; i++) {
+    if (upstreamAttempts >= maxUpstreamAttempts) break;
+
     const candidate = ranked[i];
+    const providerRate = checkProviderRateLimit(
+      candidate.provider.id,
+      candidate.provider.rateLimitCount,
+      candidate.provider.rateLimitUnit
+    );
+    const rateHeaders = buildRateLimitHeaders(providerRate);
+    if (!providerRate.allowed) {
+      locallyRateLimitedCount += 1;
+      minRetryAfterSeconds =
+        minRetryAfterSeconds === 0
+          ? providerRate.retryAfterSeconds
+          : Math.min(minRetryAfterSeconds, providerRate.retryAfterSeconds);
+      lastRateHeaders = rateHeaders;
+      continue;
+    }
+
+    upstreamAttempts += 1;
     const startedAt = Date.now();
     let apiKey: string | null = null;
 
@@ -498,21 +506,28 @@ export async function handleImagePassthrough(
             })
           );
 
-          if (isModelNotFoundError(upstreamRes.status, errContent) && i < maxAttempts - 1) {
+          if (isModelNotFoundError(upstreamRes.status, errContent) && i < ranked.length - 1 && upstreamAttempts < maxUpstreamAttempts) {
             lastStatus = upstreamRes.status;
             lastErrorText = safeErrorMessage;
             continue;
           }
 
-          return replyError(upstreamRes.status, safeErrorMessage, 'upstream_request_error', {
-            upstream_status: upstreamRes.status,
-          });
+          return replyError(
+            upstreamRes.status,
+            safeErrorMessage,
+            'upstream_request_error',
+            {
+              upstream_status: upstreamRes.status,
+            },
+            rateHeaders
+          );
         }
       }
 
       const ttfbMs = Date.now() - startedAt;
 
       if (isRetryableHealthStatus(upstreamRes.status)) {
+        const retryAfterSeconds = parseRetryAfterSeconds(upstreamRes.headers.get('retry-after'));
         const errRead = await readResponseTextLimited(upstreamRes, MAX_UPSTREAM_ERROR_BYTES).catch(
           () => ({ ok: false as const, error: '' })
         );
@@ -525,8 +540,16 @@ export async function handleImagePassthrough(
 
         lastStatus = upstreamRes.status >= 300 && upstreamRes.status < 400 ? 502 : upstreamRes.status;
         lastErrorText = sanitized;
+        if (retryAfterSeconds) {
+          lastRateHeaders = { 'Retry-After': String(retryAfterSeconds) };
+        }
         deferWork(() => {
-          recordProviderFailure(candidate.provider.id, upstreamRes.status, sanitized);
+          recordProviderFailure(
+            candidate.provider.id,
+            upstreamRes.status,
+            sanitized,
+            retryAfterSeconds
+          );
           recordRequestLog({
             requestedModel,
             resolvedModel: effectiveModel,
@@ -612,5 +635,18 @@ export async function handleImagePassthrough(
     }
   }
 
-  return replyError(lastStatus, lastErrorText, 'upstream_failover_exhausted');
+  if (upstreamAttempts === 0 && locallyRateLimitedCount > 0) {
+    return replyError(
+      429,
+      'All matching image providers have reached their configured rate limits. Retry shortly.',
+      'rate_limit_exceeded',
+      undefined,
+      {
+        ...lastRateHeaders,
+        'Retry-After': String(Math.max(1, minRetryAfterSeconds)),
+      }
+    );
+  }
+
+  return replyError(lastStatus, lastErrorText, 'upstream_failover_exhausted', undefined, lastRateHeaders);
 }

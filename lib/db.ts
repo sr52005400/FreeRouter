@@ -4,15 +4,16 @@ import { db } from '../src/db/index.ts';
 import { providers, requestLogs, type ProviderRecord } from '../src/db/schema.ts';
 import { getOrCreateUser } from '../src/db/users.ts';
 import { decryptApiKey, encryptApiKey } from './crypto';
+import { buildMetaModels } from './meta-models';
 import {
   computeNextFailureState,
   type ProviderCandidateInput,
   type ProviderStatus,
 } from './router-selector';
 import { redactSensitiveTokens, sanitizeUpstreamError } from './security';
-import type { OwnerProviderView, PoolStats, RequestLogView } from './types';
+import type { OwnerProviderView, PoolStats, RateLimitUnit, RequestLogView } from './types';
 
-export type { OwnerProviderView, PoolStats, RequestLogView };
+export type { OwnerProviderView, PoolStats, RateLimitUnit, RequestLogView };
 export type PublicProviderView = OwnerProviderView;
 
 export interface DecryptedProviderCandidate extends ProviderCandidateInput {
@@ -92,6 +93,13 @@ function normalizeStatus(raw: string): ProviderStatus {
   return 'healthy';
 }
 
+function normalizeRateLimitUnit(raw: string | null | undefined): RateLimitUnit | null {
+  if (raw === 'second' || raw === 'minute' || raw === 'day') {
+    return raw;
+  }
+  return null;
+}
+
 function toOwnerView(row: ProviderRecord): OwnerProviderView {
   const now = Date.now();
   const baseStatus = normalizeStatus(row.status);
@@ -115,6 +123,8 @@ function toOwnerView(row: ProviderRecord): OwnerProviderView {
     lastCheckedAt: row.lastCheckedAt,
     lastUsedAt: row.lastUsedAt,
     cooldownUntil: row.cooldownUntil,
+    rateLimitCount: row.rateLimitCount ?? null,
+    rateLimitUnit: normalizeRateLimitUnit(row.rateLimitUnit),
     tosAcceptedVersion: row.tosAcceptedVersion || null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -280,6 +290,8 @@ export async function getProviderCandidateMetadata(): Promise<ProviderCandidateI
     lastUsedAt: row.lastUsedAt,
     cooldownUntil: row.cooldownUntil,
     consecutiveFailures: row.consecutiveFailures,
+    rateLimitCount: row.rateLimitCount ?? null,
+    rateLimitUnit: normalizeRateLimitUnit(row.rateLimitUnit),
   }));
 
   globalThis.__freeRouterCandidateCache = parsed;
@@ -337,6 +349,8 @@ export async function createProvider(input: {
   initialLatencyMs?: number;
   lastError?: string | null;
   tosVersion?: string;
+  rateLimitCount?: number | null;
+  rateLimitUnit?: RateLimitUnit | null;
 }): Promise<OwnerProviderView> {
   const now = Date.now();
   const id = crypto.randomUUID();
@@ -363,6 +377,8 @@ export async function createProvider(input: {
     lastCheckedAt: now,
     lastUsedAt: null,
     cooldownUntil: null,
+    rateLimitCount: input.rateLimitCount ?? null,
+    rateLimitUnit: input.rateLimitUnit ?? null,
     tosAcceptedVersion: tosVersion,
     tosAcceptedAt: tosVersion ? now : null,
     createdAt: now,
@@ -394,6 +410,8 @@ export async function updateProvider(
     apiKey?: string;
     models?: string[];
     status?: ProviderStatus;
+    rateLimitCount?: number | null;
+    rateLimitUnit?: RateLimitUnit | null;
   }
 ): Promise<OwnerProviderView | null> {
   let existing: ProviderRecord | undefined;
@@ -438,6 +456,10 @@ export async function updateProvider(
     allowWildcard: false,
     status: nextStatus,
     cooldownUntil: resetCooldown,
+    rateLimitCount:
+      patch.rateLimitCount !== undefined ? patch.rateLimitCount : existing.rateLimitCount,
+    rateLimitUnit:
+      patch.rateLimitUnit !== undefined ? patch.rateLimitUnit : existing.rateLimitUnit,
     updatedAt: now,
   };
 
@@ -553,7 +575,8 @@ export async function recordProviderSuccess(
 export async function recordProviderFailure(
   id: string,
   statusCode: number | null,
-  errorMessage: string
+  errorMessage: string,
+  retryAfterSeconds?: number | null
 ): Promise<void> {
   const now = Date.now();
 
@@ -561,7 +584,10 @@ export async function recordProviderFailure(
     const store = getMemoryStore();
     const row = store.providers.get(id);
     if (!row) return;
-    const next = computeNextFailureState(row.consecutiveFailures, statusCode, now);
+    const next = computeNextFailureState(row.consecutiveFailures, statusCode, now, {
+      retryAfterSeconds,
+      rateLimitCount: row.rateLimitCount,
+    });
     const nextHealthScore = Math.max(0, row.healthScore + next.healthDelta);
     const sanitizedError = sanitizeUpstreamError(statusCode, errorMessage);
     store.providers.set(id, {
@@ -585,7 +611,10 @@ export async function recordProviderFailure(
     const [row] = await db.select().from(providers).where(eq(providers.id, id));
     if (!row) return;
 
-    const next = computeNextFailureState(row.consecutiveFailures, statusCode, now);
+    const next = computeNextFailureState(row.consecutiveFailures, statusCode, now, {
+      retryAfterSeconds,
+      rateLimitCount: row.rateLimitCount,
+    });
     const nextHealthScore = Math.max(0, row.healthScore + next.healthDelta);
     const sanitizedError = sanitizeUpstreamError(statusCode, errorMessage);
 
@@ -719,6 +748,7 @@ export async function listRecentLogs(limit: number = 25): Promise<RequestLogView
 export async function getPoolStats(): Promise<PoolStats> {
   const now = Date.now();
   let rows: Array<{
+    id: string;
     status: string;
     avgLatencyMs: number;
     totalRequests: number;
@@ -732,6 +762,7 @@ export async function getPoolStats(): Promise<PoolStats> {
     try {
       rows = await db
         .select({
+          id: providers.id,
           status: providers.status,
           avgLatencyMs: providers.avgLatencyMs,
           totalRequests: providers.totalRequests,
@@ -744,13 +775,18 @@ export async function getPoolStats(): Promise<PoolStats> {
     }
   }
 
-  const uniqueModels = new Set<string>();
   let healthyProviders = 0;
   let degradedProviders = 0;
   let cooldownProviders = 0;
   let totalRequests = 0;
   let latencySum = 0;
   let latencyCount = 0;
+  const metaInputs: Array<{
+    id: string;
+    models: string[];
+    status: string;
+    cooldownUntil: number | null;
+  }> = [];
 
   for (const row of rows) {
     const baseStatus = normalizeStatus(row.status);
@@ -768,17 +804,24 @@ export async function getPoolStats(): Promise<PoolStats> {
       latencySum += row.avgLatencyMs;
       latencyCount++;
     }
-    for (const m of safeParseModels(row.modelsJson)) {
-      uniqueModels.add(m);
-    }
+    metaInputs.push({
+      id: row.id,
+      models: safeParseModels(row.modelsJson),
+      status: effectiveStatus,
+      cooldownUntil: row.cooldownUntil,
+    });
   }
+
+  const metaCollection = buildMetaModels(metaInputs, now);
 
   return {
     totalProviders: rows.length,
     healthyProviders,
     degradedProviders,
     cooldownProviders,
-    totalModels: uniqueModels.size,
+    totalModels: metaCollection.deduplicatedModelCount,
+    rawModels: metaCollection.rawModelCount,
+    metaModels: metaCollection.metaModelCount,
     totalRequests,
     avgLatencyMs: latencyCount > 0 ? Math.round(latencySum / latencyCount) : 0,
   };

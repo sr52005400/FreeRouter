@@ -362,9 +362,55 @@ const VENDOR_DISPLAY_MAP: Record<string, string> = {
   bfl: 'Black Forest Labs',
   stabilityai: 'Stability AI',
   stability: 'Stability AI',
+  togethercomputer: 'Together',
+  bedrock: 'AWS Bedrock',
+  azure: 'Azure',
+  ollama: 'Ollama',
+  nvidia: 'NVIDIA',
+  nousresearch: 'Nous Research',
+  '01-ai': '01.AI',
+  perplexity: 'Perplexity',
+  amazon: 'Amazon',
 };
 
-const KNOWN_QUANTIZATIONS = ['fp8', 'bf16', 'fp16', 'int4', 'int8', 'awq', 'gptq', 'gguf', 'q4_k_m', 'q8_0'];
+const KNOWN_QUANTIZATIONS = [
+  'fp8',
+  'bf16',
+  'fp16',
+  'int4',
+  'int8',
+  'awq',
+  'gptq',
+  'gguf',
+  'q4_k_m',
+  'q8_0',
+  'hf',
+  'maas',
+];
+
+const FLAVOR_TOKENS = new Set([
+  'instruct',
+  'chat',
+  'turbo',
+  'versatile',
+  'instant',
+  'latest',
+  'preview',
+  'exp',
+  'experimental',
+  'beta',
+  'it',
+  'distill',
+  'hf',
+  'free',
+  'online',
+  'nitro',
+  'floor',
+  'exacto',
+  'maas',
+]);
+
+const GENERIC_PATH_PREFIXES = new Set(['models', 'model', 'v1', 'v1beta', 'openai', 'deployments']);
 
 function normalizeModelSlug(input: string): {
   vendorPrefix: string | null;
@@ -375,7 +421,16 @@ function normalizeModelSlug(input: string): {
 } {
   let working = input.trim().toLowerCase();
 
-  // Extract routing tags vs Ollama parameter tags (e.g., qwen2.5:14b vs claude:free)
+  // Strip Hugging Face namespace wrappers (hf:org/model or hf.co/org/model)
+  if (working.startsWith('hf:')) {
+    working = working.slice(3);
+  } else if (working.startsWith('hf.co/')) {
+    working = working.slice(6);
+  } else if (working.startsWith('huggingface.co/')) {
+    working = working.slice(15);
+  }
+
+  // Extract routing tags vs Ollama parameter tags (e.g., qwen2.5:14b vs claude:free vs bedrock :0)
   const routingTags: string[] = [];
   const colonIdx = working.indexOf(':');
   if (colonIdx !== -1) {
@@ -391,7 +446,7 @@ function normalizeModelSlug(input: string): {
           }
           const remainder = tag.slice(sizeMatch![1].length).replace(/^[-_]+/, '');
           if (remainder) routingTags.push(remainder);
-        } else {
+        } else if (!/^\d+$/.test(tag)) {
           routingTags.push(tag);
         }
       }
@@ -407,18 +462,38 @@ function normalizeModelSlug(input: string): {
     }
   }
 
-  // Strip vendor path prefixes (including Fireworks accounts/fireworks/models/...)
+  // Strip vendor/host path prefixes cleanly without assuming OpenRouter format
   let vendorPrefix: string | null = null;
   if (working.startsWith('accounts/')) {
-    const parts = working.split('/');
+    const parts = working.split('/').filter(Boolean);
+    if (parts.length >= 4 && parts[2] === 'models') {
+      vendorPrefix = parts[1];
+      working = parts.slice(3).join('/');
+    } else if (parts.length >= 2) {
+      working = parts[parts.length - 1];
+    }
+  } else if (working.startsWith('publishers/')) {
+    const parts = working.split('/').filter(Boolean);
     if (parts.length >= 4 && parts[2] === 'models') {
       vendorPrefix = parts[1];
       working = parts.slice(3).join('/');
     }
   } else if (working.includes('/')) {
-    const parts = working.split('/');
-    vendorPrefix = parts[0];
-    working = parts.slice(1).join('/');
+    const parts = working.split('/').filter(Boolean);
+    if (parts.length >= 2 && GENERIC_PATH_PREFIXES.has(parts[0])) {
+      // e.g. Gemini OpenAI-compat "models/gemini-2.5-flash" -> bare slug without fake vendor
+      working = parts.slice(1).join('/');
+    } else if (parts.length >= 2) {
+      vendorPrefix = parts[0];
+      working = parts.slice(1).join('/');
+    }
+  } else {
+    // Handle AWS Bedrock dot prefixes: anthropic.claude-..., meta.llama3-...
+    const dotMatch = working.match(/^(anthropic|meta|amazon|mistral|cohere|deepseek|ai21)\.(.+)$/);
+    if (dotMatch) {
+      vendorPrefix = dotMatch[1] === 'meta' ? 'meta-llama' : dotMatch[1];
+      working = dotMatch[2];
+    }
   }
 
   // Normalize underscores to hyphens
@@ -426,6 +501,9 @@ function normalizeModelSlug(input: string): {
 
   // Convert Fireworks v3p3 -> 3.3, v3p1 -> 3.1
   working = working.replace(/v(\d+)p(\d+)/g, '$1.$2');
+
+  // Strip trailing AWS Bedrock revision suffixes (-v1, -v2)
+  working = working.replace(/-v\d+$/, '');
 
   // Normalize compact model names like gpt4o, claude35sonnet, gemini25flash, llama3.3, qwen2.5
   working = working
@@ -436,6 +514,16 @@ function normalizeModelSlug(input: string): {
     .replace(/^gemini(\d)/, 'gemini-$1')
     .replace(/^claude(\d)(\d)([a-z])/, 'claude-$1.$2-$3')
     .replace(/^claude(\d)/, 'claude-$1');
+
+  // Extract quantization/packaging suffix (may appear before or after date stamp)
+  let quantization: string | null = null;
+  for (const q of KNOWN_QUANTIZATIONS) {
+    if (working.endsWith(`-${q}`)) {
+      quantization = q;
+      working = working.slice(0, -(q.length + 1));
+      break;
+    }
+  }
 
   // Extract date/version stamps like -2024-11-20, -20241022, -03-25, -001, -0528
   let versionStamp: string | null = null;
@@ -455,13 +543,14 @@ function normalizeModelSlug(input: string): {
     }
   }
 
-  // Extract quantization suffix
-  let quantization: string | null = null;
-  for (const q of KNOWN_QUANTIZATIONS) {
-    if (working.endsWith(`-${q}`)) {
-      quantization = q;
-      working = working.slice(0, -(q.length + 1));
-      break;
+  // Re-check quantization if date stamp followed quantization
+  if (!quantization) {
+    for (const q of KNOWN_QUANTIZATIONS) {
+      if (working.endsWith(`-${q}`)) {
+        quantization = q;
+        working = working.slice(0, -(q.length + 1));
+        break;
+      }
     }
   }
 
@@ -477,16 +566,59 @@ function normalizeModelSlug(input: string): {
   };
 }
 
-function tokenizeModel(slug: string): string[] {
+function tokenizeModel(slug: string, includeFlavor: boolean = false): string[] {
   return slug
     .toLowerCase()
     .replace(/[^a-z0-9.]+/g, ' ')
     .split(/\s+/)
-    .filter(
-      (t) =>
-        t.length > 0 &&
-        !['instruct', 'chat', 'turbo', 'versatile', 'instant', 'latest', 'preview', 'exp', 'beta', 'it', 'distill'].includes(t)
-    );
+    .filter((t) => t.length > 0 && (includeFlavor || !FLAVOR_TOKENS.has(t)));
+}
+
+export function computeCoreSignature(slug: string): string {
+  return tokenizeModel(slug, false).join('-');
+}
+
+function computeEditSimilarity(a: string, b: string): number {
+  const s1 = a.toLowerCase().replace(/[^a-z0-9.]/g, '');
+  const s2 = b.toLowerCase().replace(/[^a-z0-9.]/g, '');
+  if (!s1 || !s2) return 0;
+  if (s1 === s2) return 1;
+  const maxLen = Math.max(s1.length, s2.length);
+  if (maxLen === 0) return 1;
+
+  // Bounded Levenshtein distance
+  let prev = new Array<number>(s2.length + 1);
+  let curr = new Array<number>(s2.length + 1);
+  for (let j = 0; j <= s2.length; j++) prev[j] = j;
+
+  for (let i = 1; i <= s1.length; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= s2.length; j++) {
+      const cost = s1[i - 1] === s2[j - 1] ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+    }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+
+  return Math.max(0, 1 - prev[s2.length] / maxLen);
+}
+
+function computePrefixContainment(a: string, b: string): number {
+  const s1 = a.toLowerCase().replace(/[^a-z0-9.]/g, '');
+  const s2 = b.toLowerCase().replace(/[^a-z0-9.]/g, '');
+  if (!s1 || !s2) return 0;
+  if (s1 === s2) return 1;
+  if (s1.includes(s2) || s2.includes(s1)) {
+    return Math.min(s1.length, s2.length) / Math.max(s1.length, s2.length);
+  }
+  let prefixLen = 0;
+  const minLen = Math.min(s1.length, s2.length);
+  while (prefixLen < minLen && s1[prefixLen] === s2[prefixLen]) {
+    prefixLen++;
+  }
+  return prefixLen / Math.max(s1.length, s2.length);
 }
 
 function computeBigramDiceSimilarity(a: string, b: string): number {
@@ -662,7 +794,7 @@ function inferParameterScale(slug: string): string | null {
   return match[2] ? `${match[1].toUpperCase()}-${match[2].toUpperCase()}` : match[1].toUpperCase();
 }
 
-function extractNumericBillions(scale: string | null): number | null {
+export function extractNumericBillions(scale: string | null): number | null {
   if (!scale) return null;
   const m = scale.match(/^(\d+(?:\.\d+)?)B/i);
   return m ? Number(m[1]) : null;
@@ -834,10 +966,14 @@ function parseModelIdUncached(rawModelId: string): ParsedModelInfo {
     };
   }
 
-  // 3. Heuristic fallback for arbitrary / unseen / custom model IDs
+  // 3. Heuristic fallback for arbitrary / unseen / custom model IDs (avoid forcing fake vendor/ prefixes)
   const vendor = inferVendorFromSlug(slug, vendorPrefix);
-  const vendorSlug = vendorPrefix || vendor.toLowerCase();
-  const canonicalId = `${vendorSlug}/${slug || trimmed.toLowerCase()}`;
+  const effectiveSlug = slug || trimmed.toLowerCase();
+  const canonicalId = vendorPrefix
+    ? `${vendorPrefix}/${effectiveSlug}`
+    : vendor !== 'Custom'
+      ? `${vendor.toLowerCase().replace(/\s+/g, '-')}/${effectiveSlug}`
+      : effectiveSlug;
   const displayName = (slug || trimmed)
     .split('-')
     .map((part) => (part.length <= 3 ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1)))
@@ -896,19 +1032,34 @@ function scoreCandidateUnified(
     };
   }
 
-  // 3. Normalized slug equality (92%) — handles provider prefixes, routing tags, and timestamps seamlessly
+  // 3. Normalized slug equality (93%) — handles provider prefixes, routing tags, and timestamps seamlessly
   if (parsedCand.normalizedSlug.length > 0 && parsedCand.normalizedSlug === parsedReq.normalizedSlug) {
     return {
-      score: 92,
+      score: 93,
       reason: `Normalized slug match (${parsedReq.normalizedSlug} → ${candTrimmed})`,
     };
   }
 
-  // 4. Unified similarity search scoring (15..89) across lexical, family, capability, tier, and freshness signals
-  let score = 18;
+  // 3b. Flavor-neutral core signature match (91%) — e.g. my-org/nova-7b-instruct vs nova-7b-chat
+  const reqCore = computeCoreSignature(parsedReq.normalizedSlug);
+  const candCore = computeCoreSignature(parsedCand.normalizedSlug);
+  if (
+    reqCore.length > 2 &&
+    reqCore === candCore &&
+    parsedReq.tier === parsedCand.tier &&
+    parsedReq.capabilities.includes('reasoning') === parsedCand.capabilities.includes('reasoning')
+  ) {
+    return {
+      score: 91,
+      reason: `Core model signature match (${reqCore} → ${candTrimmed})`,
+    };
+  }
+
+  // 4. Unified similarity search scoring (15..89) across lexical, edit distance, prefix/substring, family, capability, and scale signals
+  let score = 14;
   const reasons: string[] = [];
 
-  // Lexical token overlap (against both normalized slug and canonical slug)
+  // Lexical token overlap (against normalized slug, core signature, and canonical slug)
   const reqTokens = Array.from(
     new Set([
       ...tokenizeModel(parsedReq.normalizedSlug),
@@ -926,15 +1077,22 @@ function scoreCandidateUnified(
     const overlap = reqTokens.filter((t) => candTokens.includes(t)).length;
     const union = new Set([...reqTokens, ...candTokens]).size;
     const jaccard = union > 0 ? overlap / union : 0;
-    score += jaccard * 28;
+    score += jaccard * 26;
     if (jaccard >= 0.4) {
       reasons.push('lexical token overlap');
     }
   }
 
-  // Character bigram Dice similarity (catches compact names or partial identifiers)
-  const dice = computeBigramDiceSimilarity(parsedReq.normalizedSlug, parsedCand.normalizedSlug);
-  score += dice * 14;
+  // Character bigram Dice + bounded Levenshtein edit distance + shared prefix/substring containment
+  const reqCompare = reqCore || parsedReq.normalizedSlug;
+  const candCompare = candCore || parsedCand.normalizedSlug;
+  const dice = computeBigramDiceSimilarity(reqCompare, candCompare);
+  const editSim = computeEditSimilarity(reqCompare, candCompare);
+  const containment = computePrefixContainment(reqCompare, candCompare);
+  score += dice * 10 + editSim * 10 + containment * 7;
+  if (editSim >= 0.7 || containment >= 0.65) {
+    reasons.push('string similarity');
+  }
 
   // Family & vendor affinity
   if (
@@ -942,14 +1100,14 @@ function scoreCandidateUnified(
     parsedCand.family &&
     parsedReq.family.toLowerCase() === parsedCand.family.toLowerCase()
   ) {
-    score += 14;
+    score += 13;
     reasons.push('same model family');
   } else if (
     parsedReq.vendor !== 'Custom' &&
     parsedCand.vendor !== 'Custom' &&
     parsedReq.vendor === parsedCand.vendor
   ) {
-    score += 7;
+    score += 6;
     reasons.push(`same vendor (${parsedCand.vendor})`);
   }
 
@@ -959,19 +1117,25 @@ function scoreCandidateUnified(
       score += 8;
       reasons.push('reasoning');
     } else {
-      score -= 2;
+      score -= 3;
     }
+  } else if (parsedCand.capabilities.includes('reasoning')) {
+    score -= 4;
   }
   if (parsedReq.capabilities.includes('code') && parsedCand.capabilities.includes('code')) {
     score += 6;
     reasons.push('code');
   }
-  if (parsedReq.capabilities.includes('vision') && parsedCand.capabilities.includes('vision')) {
-    score += 6;
-    reasons.push('vision');
+  if (parsedReq.capabilities.includes('vision')) {
+    if (parsedCand.capabilities.includes('vision')) {
+      score += 8;
+      reasons.push('vision');
+    } else {
+      score -= 2;
+    }
   }
 
-  // Size tier & parameter scale alignment
+  // Size tier & parameter scale alignment (penalize large scale mismatches when both specify B)
   if (parsedReq.tier === parsedCand.tier) {
     score += 8;
     reasons.push(`${parsedCand.tier} tier`);
@@ -986,8 +1150,10 @@ function scoreCandidateUnified(
   const candB = extractNumericBillions(parsedCand.parameterScale);
   if (reqB !== null && candB !== null) {
     const ratio = Math.min(reqB, candB) / Math.max(reqB, candB);
-    if (ratio >= 0.8) {
-      score += 4;
+    if (ratio >= 0.85) {
+      score += 8;
+    } else if (ratio < 0.35) {
+      score -= 10;
     }
   }
 

@@ -43,6 +43,8 @@ export const providers = pgTable(
     lastCheckedAt: bigint('last_checked_at', { mode: 'number' }),
     lastUsedAt: bigint('last_used_at', { mode: 'number' }),
     cooldownUntil: bigint('cooldown_until', { mode: 'number' }),
+    rateLimitCount: integer('rate_limit_count'),
+    rateLimitUnit: text('rate_limit_unit'),
     tosAcceptedVersion: text('tos_accepted_version').notNull().default(''),
     tosAcceptedAt: bigint('tos_accepted_at', { mode: 'number' }),
     createdAt: bigint('created_at', { mode: 'number' }).notNull(),

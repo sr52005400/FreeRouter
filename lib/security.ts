@@ -200,16 +200,30 @@ export function getClientIp(req: Request): string {
   return 'unknown-client';
 }
 
-export const PROXY_RATE_LIMIT_MAX_REQUESTS = 6;
-export const PROXY_RATE_LIMIT_WINDOW_MS = 1_000;
+export type RateLimitUnit = 'second' | 'minute' | 'day';
+
+export function getRateLimitWindowMs(unit: RateLimitUnit): number {
+  switch (unit) {
+    case 'second':
+      return 1_000;
+    case 'minute':
+      return 60_000;
+    case 'day':
+      return 86_400_000;
+  }
+}
 
 interface RateBucket {
-  timestamps: number[];
+  timestamps?: number[];
+  windowStart?: number;
+  prevCount?: number;
+  currCount?: number;
   expiresAt: number;
 }
 
 export interface RateLimitResult {
   allowed: boolean;
+  enforced: boolean;
   limit: number;
   remaining: number;
   retryAfterSeconds: number;
@@ -220,6 +234,7 @@ declare global {
 }
 
 const MAX_RATE_BUCKETS = 5000;
+const EXACT_TIMESTAMP_THRESHOLD = 2000;
 
 export function checkRateLimit(
   namespace: string,
@@ -228,6 +243,16 @@ export function checkRateLimit(
   windowMs: number,
   now: number = Date.now()
 ): RateLimitResult {
+  if (!Number.isFinite(limit) || limit <= 0 || !Number.isFinite(windowMs) || windowMs <= 0) {
+    return {
+      allowed: true,
+      enforced: false,
+      limit: 0,
+      remaining: 0,
+      retryAfterSeconds: 0,
+    };
+  }
+
   if (!globalThis.__freeRouterRateLimits) {
     globalThis.__freeRouterRateLimits = new Map();
   }
@@ -245,30 +270,118 @@ export function checkRateLimit(
   }
 
   const key = `${namespace}:${identifier}`;
-  const cutoff = now - windowMs;
-  const current = store.get(key);
-  const recent = current ? current.timestamps.filter((ts) => ts > cutoff) : [];
 
-  if (recent.length >= limit) {
-    const oldest = recent[0] ?? now;
-    const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
-    store.set(key, { timestamps: recent, expiresAt: oldest + windowMs });
-    return { allowed: false, limit, remaining: 0, retryAfterSeconds };
+  // Exact timestamp tracking for lower quotas (<= 2000); O(1) sliding-window counter for high daily quotas
+  if (limit <= EXACT_TIMESTAMP_THRESHOLD) {
+    const cutoff = now - windowMs;
+    const current = store.get(key);
+    const recent = current?.timestamps ? current.timestamps.filter((ts) => ts > cutoff) : [];
+
+    if (recent.length >= limit) {
+      const oldest = recent[0] ?? now;
+      const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+      store.set(key, { timestamps: recent, expiresAt: oldest + windowMs });
+      return { allowed: false, enforced: true, limit, remaining: 0, retryAfterSeconds };
+    }
+
+    recent.push(now);
+    store.set(key, { timestamps: recent, expiresAt: now + windowMs });
+
+    return {
+      allowed: true,
+      enforced: true,
+      limit,
+      remaining: Math.max(0, limit - recent.length),
+      retryAfterSeconds: 0,
+    };
   }
 
-  recent.push(now);
-  const oldest = recent[0] ?? now;
-  store.set(key, { timestamps: recent, expiresAt: now + windowMs });
+  // O(1) sliding window counter approximation for large quotas
+  const currentBucketIndex = Math.floor(now / windowMs);
+  const bucketWindowStart = currentBucketIndex * windowMs;
+  const elapsedFraction = (now - bucketWindowStart) / windowMs;
+  const current = store.get(key);
+
+  let prevCount = 0;
+  let currCount = 0;
+
+  if (current && current.windowStart !== undefined) {
+    if (current.windowStart === bucketWindowStart) {
+      prevCount = current.prevCount ?? 0;
+      currCount = current.currCount ?? 0;
+    } else if (current.windowStart === bucketWindowStart - windowMs) {
+      prevCount = current.currCount ?? 0;
+      currCount = 0;
+    }
+  }
+
+  const estimatedCount = prevCount * (1 - elapsedFraction) + currCount;
+  if (estimatedCount >= limit) {
+    const msUntilWindowEnd = Math.max(1000, bucketWindowStart + windowMs - now);
+    const retryAfterSeconds = Math.max(1, Math.ceil(msUntilWindowEnd / 1000));
+    store.set(key, {
+      windowStart: bucketWindowStart,
+      prevCount,
+      currCount,
+      expiresAt: bucketWindowStart + windowMs * 2,
+    });
+    return { allowed: false, enforced: true, limit, remaining: 0, retryAfterSeconds };
+  }
+
+  currCount += 1;
+  const nextEstimated = Math.ceil(prevCount * (1 - elapsedFraction) + currCount);
+  store.set(key, {
+    windowStart: bucketWindowStart,
+    prevCount,
+    currCount,
+    expiresAt: bucketWindowStart + windowMs * 2,
+  });
 
   return {
     allowed: true,
+    enforced: true,
     limit,
-    remaining: Math.max(0, limit - recent.length),
+    remaining: Math.max(0, limit - nextEstimated),
     retryAfterSeconds: 0,
   };
 }
 
+export function checkProviderRateLimit(
+  providerId: string,
+  rateLimitCount: number | null | undefined,
+  rateLimitUnit: RateLimitUnit | null | undefined,
+  now: number = Date.now()
+): RateLimitResult {
+  if (
+    rateLimitCount === null ||
+    rateLimitCount === undefined ||
+    !Number.isFinite(rateLimitCount) ||
+    rateLimitCount <= 0 ||
+    !rateLimitUnit
+  ) {
+    return {
+      allowed: true,
+      enforced: false,
+      limit: 0,
+      remaining: 0,
+      retryAfterSeconds: 0,
+    };
+  }
+
+  const windowMs = getRateLimitWindowMs(rateLimitUnit);
+  return checkRateLimit(
+    'provider-quota',
+    `${providerId}:${rateLimitUnit}:${Math.floor(rateLimitCount)}`,
+    Math.floor(rateLimitCount),
+    windowMs,
+    now
+  );
+}
+
 export function buildRateLimitHeaders(rate: RateLimitResult): Record<string, string> {
+  if (!rate.enforced) {
+    return {};
+  }
   return {
     'X-RateLimit-Limit': String(rate.limit),
     'X-RateLimit-Remaining': String(rate.remaining),

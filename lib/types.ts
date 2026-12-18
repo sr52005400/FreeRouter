@@ -1,6 +1,8 @@
-export type ActiveView = 'overview' | 'playground' | 'vault' | 'docs' | 'tos';
+export type ActiveView = 'overview' | 'playground' | 'vault' | 'docs' | 'changelog' | 'tos';
 
 export type ProviderStatus = 'healthy' | 'degraded' | 'cooldown' | 'disabled';
+
+export type RateLimitUnit = 'second' | 'minute' | 'day';
 
 export interface OwnerProviderView {
   id: string;
@@ -17,6 +19,8 @@ export interface OwnerProviderView {
   lastCheckedAt: number | null;
   lastUsedAt: number | null;
   cooldownUntil: number | null;
+  rateLimitCount: number | null;
+  rateLimitUnit: RateLimitUnit | null;
   tosAcceptedVersion?: string | null;
   createdAt: number;
   updatedAt: number;
@@ -40,6 +44,8 @@ export interface PoolStats {
   degradedProviders: number;
   cooldownProviders: number;
   totalModels: number;
+  rawModels?: number;
+  metaModels?: number;
   totalRequests: number;
   avgLatencyMs: number;
 }
@@ -73,6 +79,12 @@ export interface ResolveModelResponse {
     confidence: number;
     matchReason: string;
   };
+  meta_model?: {
+    id: string;
+    is_meta_model: boolean;
+    merged_models: string[];
+    healthy_providers: number;
+  } | null;
   routable: boolean;
   matched_providers: Array<{
     provider_id: string;

@@ -1,39 +1,13 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
+import { APP_VERSION } from '@/lib/changelog';
 import { getPoolStats } from '@/lib/db';
 import { PUBLIC_PROXY_CORS_HEADERS, createCorsPreflightResponse } from '@/lib/proxy-handler';
-import {
-  PROXY_RATE_LIMIT_MAX_REQUESTS,
-  PROXY_RATE_LIMIT_WINDOW_MS,
-  buildRateLimitHeaders,
-  checkRateLimit,
-  getClientIp,
-} from '@/lib/security';
 
 export async function OPTIONS() {
   return createCorsPreflightResponse();
 }
 
-export async function GET(req: NextRequest) {
-  const rate = checkRateLimit(
-    'v1-info',
-    getClientIp(req),
-    PROXY_RATE_LIMIT_MAX_REQUESTS,
-    PROXY_RATE_LIMIT_WINDOW_MS
-  );
-  const rateHeaders = buildRateLimitHeaders(rate);
-  if (!rate.allowed) {
-    return NextResponse.json(
-      {
-        error: {
-          message: `Rate limit exceeded (${PROXY_RATE_LIMIT_MAX_REQUESTS} requests/second). Retry shortly.`,
-          type: 'rate_limit_error',
-          code: 'rate_limit_exceeded',
-        },
-      },
-      { status: 429, headers: { ...PUBLIC_PROXY_CORS_HEADERS, ...rateHeaders } }
-    );
-  }
-
+export async function GET() {
   let stats;
   try {
     stats = await getPoolStats();
@@ -46,12 +20,13 @@ export async function GET(req: NextRequest) {
           code: 'database_unavailable',
         },
       },
-      { status: 503, headers: { ...PUBLIC_PROXY_CORS_HEADERS, ...rateHeaders } }
+      { status: 503, headers: PUBLIC_PROXY_CORS_HEADERS }
     );
   }
   return NextResponse.json(
     {
       service: 'FreeRouter',
+      version: APP_VERSION,
       api_version: 'v1',
       openai_compatible: true,
       responses_api_compatible: true,
@@ -59,8 +34,10 @@ export async function GET(req: NextRequest) {
       images_compatible: true,
       api_key_required: false,
       rate_limit: {
-        requests_per_second: PROXY_RATE_LIMIT_MAX_REQUESTS,
-        window_ms: PROXY_RATE_LIMIT_WINDOW_MS,
+        global_limit: null,
+        mode: 'per_provider_optional_or_native_exponential_backoff',
+        units: ['second', 'minute', 'day'],
+        zero_means_unlimited: true,
       },
       agentic_capabilities: {
         streaming_idle_timeout_ms: null,
@@ -85,9 +62,11 @@ export async function GET(req: NextRequest) {
         healthy_providers: stats.healthyProviders,
         degraded_providers: stats.degradedProviders,
         total_models: stats.totalModels,
+        raw_models: stats.rawModels ?? stats.totalModels,
+        meta_models: stats.metaModels ?? 0,
         avg_latency_ms: stats.avgLatencyMs,
       },
     },
-    { headers: { ...PUBLIC_PROXY_CORS_HEADERS, ...rateHeaders } }
+    { headers: PUBLIC_PROXY_CORS_HEADERS }
   );
 }

@@ -13,7 +13,7 @@ import {
   updateProvider,
 } from './db';
 import type { VerifiedUser } from './firebase-admin';
-import type { ProviderStatus } from './router-selector';
+import { parseRetryAfterSeconds, type ProviderStatus } from './router-selector';
 import {
   CURRENT_TOS_VERSION,
   checkRateLimit,
@@ -22,7 +22,7 @@ import {
   readResponseTextLimited,
   sanitizeUpstreamError,
 } from './security';
-import type { OwnerProviderView, VaultPayload } from './types';
+import type { OwnerProviderView, RateLimitUnit, VaultPayload } from './types';
 import { assertSafeOutboundUrl, buildUpstreamEndpoint } from './url-safety';
 
 export type VaultServiceResult<T> =
@@ -36,6 +36,8 @@ export interface CreateVaultProviderInput {
   models?: string[];
   autoDiscover?: boolean;
   tosAccepted: boolean;
+  rateLimitCount?: number | null;
+  rateLimitUnit?: RateLimitUnit | null;
 }
 
 export interface UpdateVaultProviderInput {
@@ -44,6 +46,54 @@ export interface UpdateVaultProviderInput {
   apiKey?: string;
   models?: string[];
   status?: 'healthy' | 'disabled';
+  rateLimitCount?: number | null;
+  rateLimitUnit?: RateLimitUnit | null;
+}
+
+function validateRateLimitInput(
+  rateLimitCount: unknown,
+  rateLimitUnit: unknown
+):
+  | { ok: true; provided: false }
+  | { ok: true; provided: true; rateLimitCount: number | null; rateLimitUnit: RateLimitUnit | null }
+  | { ok: false; error: string } {
+  if (rateLimitCount === undefined && rateLimitUnit === undefined) {
+    return { ok: true, provided: false };
+  }
+
+  if (rateLimitCount === null || rateLimitCount === undefined) {
+    return { ok: true, provided: true, rateLimitCount: null, rateLimitUnit: null };
+  }
+
+  if (
+    typeof rateLimitCount !== 'number' ||
+    !Number.isInteger(rateLimitCount) ||
+    rateLimitCount < 0 ||
+    rateLimitCount > 10_000_000
+  ) {
+    return {
+      ok: false,
+      error: 'Rate limit count must be a whole number between 0 (unlimited) and 10,000,000.',
+    };
+  }
+
+  const validUnit =
+    rateLimitUnit === 'second' || rateLimitUnit === 'minute' || rateLimitUnit === 'day'
+      ? rateLimitUnit
+      : null;
+
+  if (rateLimitCount === 0) {
+    return { ok: true, provided: true, rateLimitCount: 0, rateLimitUnit: validUnit };
+  }
+
+  if (!validUnit) {
+    return {
+      ok: false,
+      error: 'Rate limit unit must be "second", "minute", or "day".',
+    };
+  }
+
+  return { ok: true, provided: true, rateLimitCount, rateLimitUnit: validUnit };
 }
 
 async function probeUpstreamModels(
@@ -249,6 +299,11 @@ export async function createVaultProvider(
         .slice(0, 250)
     : [];
 
+  const rateConfig = validateRateLimitInput(input.rateLimitCount, input.rateLimitUnit);
+  if (!rateConfig.ok) {
+    return { ok: false, status: 400, error: rateConfig.error };
+  }
+
   const autoDiscover = input.autoDiscover !== false;
 
   let mergedModels = [...manualModels];
@@ -302,6 +357,8 @@ export async function createVaultProvider(
       initialLatencyMs,
       lastError,
       tosVersion: CURRENT_TOS_VERSION,
+      rateLimitCount: rateConfig.provided ? rateConfig.rateLimitCount : null,
+      rateLimitUnit: rateConfig.provided ? rateConfig.rateLimitUnit : null,
     });
 
     return { ok: true, status: 201, provider: created };
@@ -371,6 +428,8 @@ export async function updateVaultProvider(
     apiKey?: string;
     models?: string[];
     status?: ProviderStatus;
+    rateLimitCount?: number | null;
+    rateLimitUnit?: RateLimitUnit | null;
   } = {};
 
   if (input.label !== undefined) {
@@ -420,6 +479,15 @@ export async function updateVaultProvider(
       return { ok: false, status: 400, error: 'Status can only be set to healthy or disabled.' };
     }
     patch.status = input.status;
+  }
+
+  const rateConfig = validateRateLimitInput(input.rateLimitCount, input.rateLimitUnit);
+  if (!rateConfig.ok) {
+    return { ok: false, status: 400, error: rateConfig.error };
+  }
+  if (rateConfig.provided) {
+    patch.rateLimitCount = rateConfig.rateLimitCount;
+    patch.rateLimitUnit = rateConfig.rateLimitUnit;
   }
 
   try {
@@ -592,9 +660,10 @@ export async function probeVaultProvider(
     }
 
     if (!res.ok) {
+      const retryAfterSec = parseRetryAfterSeconds(res.headers.get('retry-after'));
       const errRead = await readResponseTextLimited(res, 16 * 1024);
       const safeMsg = errRead.ok ? sanitizeUpstreamError(res.status, errRead.text) : `HTTP ${res.status}`;
-      await recordProviderFailure(providerId, res.status, safeMsg);
+      await recordProviderFailure(providerId, res.status, safeMsg, retryAfterSec);
       const updated = await getProviderForOwner(providerId, user.uid);
       return {
         ok: true,

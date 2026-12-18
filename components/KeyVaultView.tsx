@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Cpu,
   Database,
+  Gauge,
   KeyRound,
   Lock,
   Plus,
@@ -24,7 +25,7 @@ import {
 } from '@/app/actions/vault';
 import { useAuth } from './AuthContext';
 import { CURRENT_TOS_VERSION } from '@/lib/security';
-import type { OwnerProviderView } from '@/lib/types';
+import type { OwnerProviderView, RateLimitUnit } from '@/lib/types';
 
 interface KeyVaultViewProps {
   providers: OwnerProviderView[];
@@ -83,6 +84,9 @@ export default function KeyVaultView({
   const [apiKey, setApiKey] = useState('');
   const [manualModels, setManualModels] = useState('');
   const [autoDiscover, setAutoDiscover] = useState(true);
+  const [customRateLimitEnabled, setCustomRateLimitEnabled] = useState(false);
+  const [rateLimitCount, setRateLimitCount] = useState('60');
+  const [rateLimitUnit, setRateLimitUnit] = useState<RateLimitUnit>('minute');
   const [tosAccepted, setTosAccepted] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
@@ -91,8 +95,22 @@ export default function KeyVaultView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [rotateKeyValue, setRotateKeyValue] = useState('');
+  const [rateEditingId, setRateEditingId] = useState<string | null>(null);
+  const [editRateEnabled, setEditRateEnabled] = useState(false);
+  const [editRateCount, setEditRateCount] = useState('60');
+  const [editRateUnit, setEditRateUnit] = useState<RateLimitUnit>('minute');
 
   const myProviders = providers;
+
+  const formatRateLimitSummary = (p: OwnerProviderView): string => {
+    if (p.rateLimitCount === null || p.rateLimitCount === undefined) {
+      return 'Native rate limit (exp. backoff)';
+    }
+    if (p.rateLimitCount === 0) {
+      return 'No rate limit (0)';
+    }
+    return `${p.rateLimitCount} req / ${p.rateLimitUnit ?? 'minute'}`;
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,6 +133,21 @@ export default function KeyVaultView({
       return;
     }
 
+    let resolvedRateCount: number | null = null;
+    let resolvedRateUnit: RateLimitUnit | null = null;
+    if (customRateLimitEnabled) {
+      const trimmedCount = rateLimitCount.trim();
+      const parsedCount = Number(trimmedCount);
+      if (trimmedCount === '' || !Number.isInteger(parsedCount) || parsedCount < 0) {
+        setFormError(
+          'Rate limit must be a whole number (0 for no rate limits, or a positive request cap).'
+        );
+        return;
+      }
+      resolvedRateCount = parsedCount;
+      resolvedRateUnit = rateLimitUnit;
+    }
+
     setSubmitting(true);
     try {
       const modelsList = manualModels
@@ -129,6 +162,8 @@ export default function KeyVaultView({
         models: modelsList,
         autoDiscover,
         tosAccepted,
+        rateLimitCount: resolvedRateCount,
+        rateLimitUnit: resolvedRateUnit,
       });
 
       if (!result.ok) {
@@ -139,6 +174,9 @@ export default function KeyVaultView({
       setLabel('');
       setApiKey('');
       setManualModels('');
+      setCustomRateLimitEnabled(false);
+      setRateLimitCount('60');
+      setRateLimitUnit('minute');
       setFormSuccess(
         `Encrypted and added "${result.provider.label}" with ${result.provider.models.length} discovered models.`
       );
@@ -200,6 +238,43 @@ export default function KeyVaultView({
       if (result.ok) {
         setEditingId(null);
         setRotateKeyValue('');
+        await onRefresh();
+      } else {
+        setFormError(result.error);
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSaveRateLimit = async (id: string) => {
+    let resolvedRateCount: number | null = null;
+    let resolvedRateUnit: RateLimitUnit | null = null;
+
+    if (editRateEnabled) {
+      const trimmed = editRateCount.trim();
+      const parsed = Number(trimmed);
+      if (trimmed === '' || !Number.isInteger(parsed) || parsed < 0) {
+        setFormError(
+          'Rate limit must be a whole number (0 for no rate limits, or a positive request cap).'
+        );
+        return;
+      }
+      resolvedRateCount = parsed;
+      resolvedRateUnit = editRateUnit;
+    }
+
+    const token = await getIdToken();
+    if (!token) return;
+    setFormError(null);
+    setBusyId(id);
+    try {
+      const result = await updateProviderAction(token, id, {
+        rateLimitCount: resolvedRateCount,
+        rateLimitUnit: resolvedRateUnit,
+      });
+      if (result.ok) {
+        setRateEditingId(null);
         await onRefresh();
       } else {
         setFormError(result.error);
@@ -313,14 +388,10 @@ export default function KeyVaultView({
             </div>
           </div>
 
-          <div className="lg:col-span-6 bg-slate-950 text-slate-100 border border-slate-800 rounded-2xl p-7 sm:p-9 space-y-5 shadow-xs relative overflow-hidden">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/50 to-transparent"
-            />
+          <div className="lg:col-span-6 bg-white border border-slate-200/90 rounded-2xl p-7 sm:p-9 space-y-5 shadow-2xs">
             <div className="space-y-1">
-              <p className="text-xs font-mono text-emerald-400">Zero-Knowledge Storage Lifecycle</p>
-              <h3 className="text-base font-semibold text-white">
+              <p className="text-xs font-mono text-emerald-700">Zero-Knowledge Storage Lifecycle</p>
+              <h3 className="text-base font-semibold text-slate-950">
                 How Your Contributed Keys Stay Sealed
               </h3>
             </div>
@@ -333,15 +404,15 @@ export default function KeyVaultView({
                     key={step.title}
                     initial={{ opacity: 0, x: -6 }}
                     animate={{ opacity: 1, x: 0 }}
-                    transition={{ duration: 0.25, delay: 0.08 + idx * 0.06 }}
+                    transition={{ duration: 0.2, delay: 0.06 + idx * 0.04 }}
                     className="flex items-start gap-3.5"
                   >
-                    <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-900 border border-slate-800 text-blue-300 shrink-0 mt-0.5">
+                    <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 border border-slate-200/80 text-blue-600 shrink-0 mt-0.5">
                       <Icon className="w-4 h-4" />
                     </span>
                     <div className="space-y-0.5">
-                      <p className="text-xs font-semibold text-slate-100">{step.title}</p>
-                      <p className="text-xs text-slate-400 leading-relaxed">{step.detail}</p>
+                      <p className="text-xs font-semibold text-slate-950">{step.title}</p>
+                      <p className="text-xs text-slate-600 leading-relaxed">{step.detail}</p>
                     </div>
                   </motion.div>
                 );
@@ -454,6 +525,75 @@ export default function KeyVaultView({
                 placeholder="gpt-4o, llama-3.3-70b-versatile"
                 className="w-full px-3.5 py-2 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500 focus:bg-white transition-all"
               />
+            </div>
+
+            <div className="md:col-span-2 bg-slate-50/80 border border-slate-200/80 rounded-xl p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+                  <input
+                    id="provider-ratelimit-enabled"
+                    type="checkbox"
+                    checked={customRateLimitEnabled}
+                    onChange={(e) => setCustomRateLimitEnabled(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span>Optional custom provider rate limit</span>
+                </label>
+                <span className="text-[11px] font-mono text-slate-500">
+                  {customRateLimitEnabled
+                    ? Number(rateLimitCount) === 0
+                      ? 'Mode: Unlimited (assumes no rate limits)'
+                      : `Mode: Max ${rateLimitCount || '0'} req / ${rateLimitUnit}`
+                    : 'Mode: Native rate limit (exponential backoff)'}
+                </span>
+              </div>
+
+              {customRateLimitEnabled ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="provider-ratelimit-count"
+                      className="block text-[11px] font-medium text-slate-600"
+                    >
+                      Requests Allowed (0 = no rate limits)
+                    </label>
+                    <input
+                      id="provider-ratelimit-count"
+                      type="number"
+                      min={0}
+                      max={10000000}
+                      step={1}
+                      value={rateLimitCount}
+                      onChange={(e) => setRateLimitCount(e.target.value)}
+                      placeholder="e.g. 60 or 0"
+                      className="w-full px-3 py-1.5 text-sm font-mono bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="provider-ratelimit-unit"
+                      className="block text-[11px] font-medium text-slate-600"
+                    >
+                      Time Window
+                    </label>
+                    <select
+                      id="provider-ratelimit-unit"
+                      value={rateLimitUnit}
+                      onChange={(e) => setRateLimitUnit(e.target.value as RateLimitUnit)}
+                      className="w-full px-3 py-1.5 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500"
+                    >
+                      <option value="second">Per second</option>
+                      <option value="minute">Per minute</option>
+                      <option value="day">Per day</option>
+                    </select>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Leave unchecked to use the provider&apos;s native rate limit automatically,
+                  discovered and adapted via exponential backoff on upstream HTTP 429 responses.
+                </p>
+              )}
             </div>
 
             <div className="md:col-span-2 space-y-4 pt-1">
@@ -583,6 +723,7 @@ export default function KeyVaultView({
                         <span>· {p.models.length} models</span>
                         <span>· {p.avgLatencyMs} ms</span>
                         <span>· {p.totalRequests} requests</span>
+                        <span>· {formatRateLimitSummary(p)}</span>
                       </div>
                       {p.lastError && (
                         <div className="text-xs text-amber-700 pt-0.5">
@@ -629,6 +770,65 @@ export default function KeyVaultView({
                               Cancel
                             </button>
                           </motion.div>
+                        ) : rateEditingId === p.id ? (
+                          <motion.div
+                            key="editing-rate"
+                            initial={{ opacity: 0, x: 6 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            exit={{ opacity: 0, x: -6 }}
+                            transition={{ duration: 0.16 }}
+                            className="flex flex-wrap items-center gap-2"
+                          >
+                            <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={editRateEnabled}
+                                onChange={(e) => setEditRateEnabled(e.target.checked)}
+                                aria-label={`Enable custom rate limit for ${p.label}`}
+                                className="rounded border-slate-300 text-blue-600"
+                              />
+                              <span>Custom</span>
+                            </label>
+                            {editRateEnabled && (
+                              <>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={10000000}
+                                  step={1}
+                                  value={editRateCount}
+                                  onChange={(e) => setEditRateCount(e.target.value)}
+                                  aria-label={`Rate limit count for ${p.label}`}
+                                  className="px-2 py-1.5 text-xs font-mono border border-slate-200 rounded-lg w-24 focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                                />
+                                <select
+                                  value={editRateUnit}
+                                  onChange={(e) => setEditRateUnit(e.target.value as RateLimitUnit)}
+                                  aria-label={`Rate limit window for ${p.label}`}
+                                  className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                                >
+                                  <option value="second">/ sec</option>
+                                  <option value="minute">/ min</option>
+                                  <option value="day">/ day</option>
+                                </select>
+                              </>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleSaveRateLimit(p.id)}
+                              disabled={busyId === p.id}
+                              className="px-3 py-1.5 text-xs font-medium text-white bg-slate-950 rounded-lg hover:bg-slate-800 cursor-pointer"
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setRateEditingId(null)}
+                              className="px-2.5 py-1.5 text-xs text-slate-600 hover:text-slate-950 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </motion.div>
                         ) : (
                           <motion.div
                             key="actions"
@@ -651,6 +851,24 @@ export default function KeyVaultView({
                             <button
                               type="button"
                               onClick={() => {
+                                setEditingId(null);
+                                setRateEditingId(p.id);
+                                setEditRateEnabled(p.rateLimitCount !== null);
+                                setEditRateCount(
+                                  p.rateLimitCount !== null ? String(p.rateLimitCount) : '60'
+                                );
+                                setEditRateUnit(p.rateLimitUnit ?? 'minute');
+                              }}
+                              aria-label={`Configure rate limit for ${p.label}`}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                            >
+                              <Gauge className="w-3.5 h-3.5" />
+                              Rate Limit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRateEditingId(null);
                                 setEditingId(p.id);
                                 setRotateKeyValue('');
                               }}

@@ -21,14 +21,11 @@ import {
   translateResponsesRequestToChat,
 } from './protocol-translator';
 import { createConnectAbortSignal, createIdleProtectedStream } from './proxy-stream';
-import { selectProviderCandidates } from './router-selector';
+import { parseRetryAfterSeconds, selectProviderCandidates } from './router-selector';
 import {
-  PROXY_RATE_LIMIT_MAX_REQUESTS,
-  PROXY_RATE_LIMIT_WINDOW_MS,
   buildRateLimitHeaders,
-  checkRateLimit,
+  checkProviderRateLimit,
   containsControlChars,
-  getClientIp,
   readJsonBodyLimited,
   readResponseTextLimited,
   sanitizeHeaderValue,
@@ -176,46 +173,13 @@ export async function handleOpenAiPassthrough(
             ? 'completions'
             : 'chat';
 
-  const rate = checkRateLimit(
-    'v1-proxy',
-    getClientIp(req),
-    PROXY_RATE_LIMIT_MAX_REQUESTS,
-    PROXY_RATE_LIMIT_WINDOW_MS
-  );
-  const rateHeaders = buildRateLimitHeaders(rate);
-  if (!rate.allowed) {
-    return NextResponse.json(
-      protocol === 'anthropic'
-        ? {
-            type: 'error',
-            error: {
-              type: 'rate_limit_error',
-              message: `Rate limit exceeded (${PROXY_RATE_LIMIT_MAX_REQUESTS} requests/second). Retry shortly.`,
-            },
-          }
-        : {
-            error: {
-              message: `Rate limit exceeded (${PROXY_RATE_LIMIT_MAX_REQUESTS} requests/second). Retry shortly.`,
-              type: 'rate_limit_error',
-              code: 'rate_limit_exceeded',
-            },
-          },
-      {
-        status: 429,
-        headers: {
-          ...PUBLIC_PROXY_CORS_HEADERS,
-          ...rateHeaders,
-        },
-      }
-    );
-  }
-
   const replyError = (
     status: number,
     message: string,
     code: string,
-    extra?: Record<string, unknown>
-  ) => formatProtocolError(protocol, status, message, code, extra, rateHeaders);
+    extra?: Record<string, unknown>,
+    extraHeaders?: Record<string, string>
+  ) => formatProtocolError(protocol, status, message, code, extra, extraHeaders);
 
   const bodyRead = await readJsonBodyLimited(req, MAX_REQUEST_BYTES);
   if (!bodyRead.ok) {
@@ -275,12 +239,35 @@ export async function handleOpenAiPassthrough(
     );
   }
 
-  const maxAttempts = Math.min(3, ranked.length);
+  const maxUpstreamAttempts = 3;
+  let upstreamAttempts = 0;
+  let locallyRateLimitedCount = 0;
+  let minRetryAfterSeconds = 0;
+  let lastRateHeaders: Record<string, string> = {};
   let lastStatus = 502;
   let lastErrorText = 'All upstream providers failed.';
 
-  for (let i = 0; i < maxAttempts; i++) {
+  for (let i = 0; i < ranked.length; i++) {
+    if (upstreamAttempts >= maxUpstreamAttempts) break;
+
     const candidate = ranked[i];
+    const providerRate = checkProviderRateLimit(
+      candidate.provider.id,
+      candidate.provider.rateLimitCount,
+      candidate.provider.rateLimitUnit
+    );
+    const rateHeaders = buildRateLimitHeaders(providerRate);
+    if (!providerRate.allowed) {
+      locallyRateLimitedCount += 1;
+      minRetryAfterSeconds =
+        minRetryAfterSeconds === 0
+          ? providerRate.retryAfterSeconds
+          : Math.min(minRetryAfterSeconds, providerRate.retryAfterSeconds);
+      lastRateHeaders = rateHeaders;
+      continue;
+    }
+
+    upstreamAttempts += 1;
     const startedAt = Date.now();
     let apiKey: string | null = null;
 
@@ -405,7 +392,7 @@ export async function handleOpenAiPassthrough(
             })
           );
 
-          if (isModelNotFoundError(upstreamRes.status, errContent) && i < maxAttempts - 1) {
+          if (isModelNotFoundError(upstreamRes.status, errContent) && i < ranked.length - 1 && upstreamAttempts < maxUpstreamAttempts) {
             lastStatus = upstreamRes.status;
             lastErrorText = safeErrorMessage;
             continue;
@@ -417,7 +404,8 @@ export async function handleOpenAiPassthrough(
             'upstream_request_error',
             {
               upstream_status: upstreamRes.status,
-            }
+            },
+            rateHeaders
           );
         }
       }
@@ -426,6 +414,7 @@ export async function handleOpenAiPassthrough(
 
       // Failover on auth, rate-limit, redirect, or upstream 5xx errors
       if (isRetryableHealthStatus(upstreamRes.status)) {
+        const retryAfterSeconds = parseRetryAfterSeconds(upstreamRes.headers.get('retry-after'));
         const errRead = await readResponseTextLimited(upstreamRes, MAX_UPSTREAM_ERROR_BYTES).catch(
           () => ({ ok: false as const, error: '' })
         );
@@ -438,8 +427,16 @@ export async function handleOpenAiPassthrough(
 
         lastStatus = upstreamRes.status >= 300 && upstreamRes.status < 400 ? 502 : upstreamRes.status;
         lastErrorText = sanitized;
+        if (retryAfterSeconds) {
+          lastRateHeaders = { 'Retry-After': String(retryAfterSeconds) };
+        }
         deferWork(() => {
-          recordProviderFailure(candidate.provider.id, upstreamRes.status, sanitized);
+          recordProviderFailure(
+            candidate.provider.id,
+            upstreamRes.status,
+            sanitized,
+            retryAfterSeconds
+          );
           recordRequestLog({
             requestedModel,
             resolvedModel: effectiveModel,
@@ -567,5 +564,18 @@ export async function handleOpenAiPassthrough(
     }
   }
 
-  return replyError(lastStatus, lastErrorText, 'upstream_failover_exhausted');
+  if (upstreamAttempts === 0 && locallyRateLimitedCount > 0) {
+    return replyError(
+      429,
+      'All matching providers have reached their configured rate limits. Retry shortly.',
+      'rate_limit_exceeded',
+      undefined,
+      {
+        ...lastRateHeaders,
+        'Retry-After': String(Math.max(1, minRetryAfterSeconds)),
+      }
+    );
+  }
+
+  return replyError(lastStatus, lastErrorText, 'upstream_failover_exhausted', undefined, lastRateHeaders);
 }

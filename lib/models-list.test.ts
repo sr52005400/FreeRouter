@@ -74,3 +74,49 @@ test('buildLiveModelsList returns only live models from active non-cooldown prov
   assert.equal(ids.includes('claude-3-5-sonnet-20241022'), false);
   assert.equal(ids.includes('google/gemini-2.5-pro'), false);
 });
+
+test('buildLiveModelsList merges similar models across providers into meta-models using the smallest ID', () => {
+  const now = 1_750_000_000_000;
+  const providers: ProviderCandidateInput[] = [
+    {
+      id: 'or',
+      label: 'Aggregator',
+      baseUrl: 'https://openrouter.ai/api/v1',
+      models: ['meta-llama/llama-3.3-70b-instruct:free', 'openai/gpt-4o'],
+      status: 'healthy',
+      healthScore: 100,
+      avgLatencyMs: 180,
+      lastUsedAt: null,
+      cooldownUntil: null,
+      consecutiveFailures: 0,
+    },
+    {
+      id: 'groq',
+      label: 'Bare API',
+      baseUrl: 'https://api.groq.com/openai/v1',
+      models: ['llama-3.3-70b-versatile', 'gpt-4o'],
+      status: 'healthy',
+      healthScore: 100,
+      avgLatencyMs: 90,
+      lastUsedAt: null,
+      cooldownUntil: null,
+      consecutiveFailures: 0,
+    },
+  ];
+
+  const models = buildLiveModelsList(providers, now);
+  assert.equal(models.length, 2);
+  assert.deepEqual(
+    models.map((m) => m.id),
+    ['gpt-4o', 'llama-3.3-70b-versatile']
+  );
+  assert.equal(models[0].freerouter.is_meta_model, true);
+  assert.equal(models[0].freerouter.healthy_providers, 2);
+  assert.deepEqual(models[0].freerouter.merged_models, ['gpt-4o', 'openai/gpt-4o']);
+  assert.equal(models[1].freerouter.is_meta_model, true);
+  assert.equal(models[1].freerouter.healthy_providers, 2);
+  assert.deepEqual(models[1].freerouter.merged_models, [
+    'llama-3.3-70b-versatile',
+    'meta-llama/llama-3.3-70b-instruct:free',
+  ]);
+});

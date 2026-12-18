@@ -84,8 +84,8 @@ const TERMS_ARTICLES = [
   {
     heading: '04. Automated Abuse Prevention & Circuit Breakers',
     body: [
-      'To protect contributed quotas from exhaustion or bad requests, FreeRouter enforces per-IP sliding-window rate limits, bounded payload sizes, and automatic circuit breakers (HTTP 401/403 triggers a 5-minute cooldown; HTTP 429 triggers a 60-second cooldown).',
-      'Contributors represent that they are authorized to share quota for the submitted API key under the upstream provider terms and agree not to submit credentials pointing to internal or private network infrastructure.',
+      'FreeRouter imposes no global client rate limit on inference endpoints. Instead, contributors can optionally configure per-provider request quotas (per second, per minute, or per day; setting 0 assumes no rate limits), or leave custom limits disabled so FreeRouter automatically respects native upstream rate limits via exponential backoff on HTTP 429 responses.',
+      'To safeguard keys, authentication errors (HTTP 401/403) trigger a 5-minute cooldown, and contributors represent that they are authorized to share quota for the submitted API key under the upstream provider terms and agree not to submit credentials pointing to internal or private network infrastructure.',
     ],
   },
   {
@@ -157,12 +157,12 @@ export default function TosView({ onNavigate }: TosViewProps) {
 
       {/* Binding Terms Articles */}
       <section className="bg-white border border-slate-200/90 rounded-2xl divide-y divide-slate-100 shadow-2xs overflow-hidden">
-        <div className="px-6 py-4 bg-slate-950 text-slate-100 flex flex-wrap items-center justify-between gap-3">
+        <div className="px-6 py-4 bg-slate-50/90 border-b border-slate-200 text-slate-950 flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex items-center gap-2 text-xs font-semibold">
-            <FileCheck2 className="w-4 h-4 text-emerald-400" />
+            <FileCheck2 className="w-4 h-4 text-emerald-600" />
             <span>Binding Contributor &amp; Proxy Usage Terms (v{CURRENT_TOS_VERSION})</span>
           </div>
-          <span className="text-xs font-mono text-slate-400">
+          <span className="text-xs font-mono text-slate-500">
             Required consent prior to Key Vault submission
           </span>
         </div>

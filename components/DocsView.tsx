@@ -16,6 +16,7 @@ import {
   Terminal,
   Zap,
 } from 'lucide-react';
+import { APP_VERSION } from '@/lib/changelog';
 import type { ActiveView } from '@/lib/types';
 
 interface DocsViewProps {
@@ -249,15 +250,19 @@ print(msg.content)`,
         </div>
 
         <div className="bg-white border border-slate-200/90 rounded-2xl p-4 space-y-2.5 text-xs shadow-2xs">
-          <p className="font-semibold text-slate-950">Gateway Defaults</p>
+          <p className="font-semibold text-slate-950">Gateway Defaults ({APP_VERSION})</p>
           <div className="space-y-1.5 font-mono text-[11px] text-slate-600">
             <div className="flex justify-between gap-2">
               <span>Auth Required</span>
               <span className="text-emerald-700 font-semibold">None (/api/v1)</span>
             </div>
             <div className="flex justify-between gap-2">
-              <span>Proxy Rate Limit</span>
-              <span className="text-slate-950 font-semibold">6 req / sec</span>
+              <span>Global Rate Limit</span>
+              <span className="text-emerald-700 font-semibold">None</span>
+            </div>
+            <div className="flex justify-between gap-2">
+              <span>Provider Limit</span>
+              <span className="text-slate-950 font-semibold">Optional / Backoff</span>
             </div>
             <div className="flex justify-between gap-2">
               <span>Max Request Body</span>
@@ -284,6 +289,14 @@ print(msg.content)`,
               </button>
               <button
                 type="button"
+                onClick={() => onNavigate('changelog')}
+                className="w-full inline-flex items-center justify-between px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <span>View Changelog</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
                 onClick={() => onNavigate('tos')}
                 className="w-full inline-flex items-center justify-between px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
               >
@@ -298,9 +311,11 @@ print(msg.content)`,
       <div className="lg:col-span-9 space-y-12">
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-slate-500">
+            <span>{APP_VERSION}</span>
+            <span aria-hidden="true">·</span>
             <span>Chat · Responses · Anthropic Messages · Embeddings · Images</span>
             <span aria-hidden="true">·</span>
-            <span>6 req/s Sliding Window</span>
+            <span>No Global Rate Limit</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-950">
             FreeRouter API Documentation
@@ -363,18 +378,14 @@ print(msg.content)`,
             </div>
           </div>
 
-          <div className="bg-slate-950 text-slate-100 rounded-2xl border border-slate-800 overflow-hidden shadow-xs relative">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-blue-400/40 to-transparent"
-            />
-            <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-800 text-xs text-slate-400">
-              <span className="font-mono text-blue-300 truncate">{tabPaths[activeTab]}</span>
+          <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-2xs">
+            <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50/80 border-b border-slate-200/80 text-xs text-slate-600">
+              <span className="font-mono text-slate-800 truncate">{tabPaths[activeTab]}</span>
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.96 }}
                 onClick={() => handleCopy('quickstart', snippets[activeTab])}
-                className="inline-flex items-center gap-1.5 text-slate-300 hover:text-white transition-colors shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-950 transition-colors shrink-0 cursor-pointer"
               >
                 <AnimatePresence mode="wait" initial={false}>
                   {copiedKey === 'quickstart' ? (
@@ -384,7 +395,7 @@ print(msg.content)`,
                       animate={{ opacity: 1, scale: 1 }}
                       exit={{ opacity: 0, scale: 0.85 }}
                       transition={{ duration: 0.14 }}
-                      className="inline-flex items-center gap-1.5 text-emerald-400"
+                      className="inline-flex items-center gap-1.5 text-emerald-700 font-medium"
                     >
                       <Check className="w-3.5 h-3.5" />
                       Copied
@@ -412,7 +423,7 @@ print(msg.content)`,
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.15 }}
-                className="p-4 text-xs sm:text-sm leading-relaxed overflow-x-auto font-mono text-slate-200"
+                className="p-4 text-xs sm:text-sm leading-relaxed overflow-x-auto font-mono text-slate-900 bg-slate-50/40"
               >
                 <code>{snippets[activeTab]}</code>
               </motion.pre>
@@ -425,7 +436,7 @@ print(msg.content)`,
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
             <h2 className="text-lg font-semibold text-slate-950">02. Endpoint Reference</h2>
             <span className="text-xs text-slate-500">
-              All public routes subject to 6 req/s per IP · CORS enabled
+              No global limit · Per-provider quotas &amp; CORS enabled
             </span>
           </div>
 
@@ -614,22 +625,22 @@ print(msg.content)`,
                   </ul>
                 </div>
 
-                <div className="bg-slate-950 text-slate-100 border border-slate-800 rounded-2xl p-5 space-y-3 shadow-xs">
-                  <div className="inline-flex items-center gap-2 text-sm font-semibold text-white">
-                    <Terminal className="w-4 h-4 text-emerald-400" />
+                <div className="bg-slate-50/70 text-slate-900 border border-slate-200/90 rounded-2xl p-5 space-y-3 shadow-2xs">
+                  <div className="inline-flex items-center gap-2 text-sm font-semibold text-slate-950">
+                    <Terminal className="w-4 h-4 text-emerald-600" />
                     Emitted Responses SSE Events
                   </div>
-                  <div className="space-y-1.5 font-mono text-[11px] text-slate-300">
+                  <div className="space-y-1.5 font-mono text-[11px] text-slate-700">
                     <div>1. event: response.created · response.in_progress</div>
                     <div>2. event: response.output_item.added · content_part.added</div>
-                    <div className="text-blue-300">
+                    <div className="text-blue-700 font-medium">
                       3. event: response.output_text.delta (streamed chunks)
                     </div>
-                    <div className="text-blue-300">
+                    <div className="text-blue-700 font-medium">
                       4. event: response.function_call_arguments.delta (if tools)
                     </div>
                     <div>5. event: response.output_text.done · output_item.done</div>
-                    <div className="text-emerald-400">
+                    <div className="text-emerald-700 font-medium">
                       6. event: response.completed (final assembled payload)
                     </div>
                   </div>
@@ -676,20 +687,20 @@ print(msg.content)`,
                   </ul>
                 </div>
 
-                <div className="bg-slate-950 text-slate-100 border border-slate-800 rounded-2xl p-5 space-y-3 shadow-xs">
-                  <div className="inline-flex items-center gap-2 text-sm font-semibold text-white">
-                    <Terminal className="w-4 h-4 text-emerald-400" />
+                <div className="bg-slate-50/70 text-slate-900 border border-slate-200/90 rounded-2xl p-5 space-y-3 shadow-2xs">
+                  <div className="inline-flex items-center gap-2 text-sm font-semibold text-slate-950">
+                    <Terminal className="w-4 h-4 text-emerald-600" />
                     Emitted Anthropic SSE Events
                   </div>
-                  <div className="space-y-1.5 font-mono text-[11px] text-slate-300">
+                  <div className="space-y-1.5 font-mono text-[11px] text-slate-700">
                     <div>1. event: message_start (id, role, model)</div>
                     <div>2. event: content_block_start (thinking / text / tool_use)</div>
-                    <div className="text-blue-300">
+                    <div className="text-blue-700 font-medium">
                       3. event: content_block_delta (thinking_delta / text_delta / input_json_delta)
                     </div>
                     <div>4. event: content_block_stop</div>
                     <div>5. event: message_delta (stop_reason + output_tokens)</div>
-                    <div className="text-emerald-400">6. event: message_stop</div>
+                    <div className="text-emerald-700 font-medium">6. event: message_stop</div>
                   </div>
                 </div>
               </motion.div>
@@ -731,21 +742,21 @@ print(msg.content)`,
                   </ul>
                 </div>
 
-                <div className="bg-slate-950 text-slate-100 border border-slate-800 rounded-2xl p-5 space-y-3 shadow-xs">
-                  <div className="inline-flex items-center gap-2 text-sm font-semibold text-white">
-                    <Terminal className="w-4 h-4 text-emerald-400" />
+                <div className="bg-slate-50/70 text-slate-900 border border-slate-200/90 rounded-2xl p-5 space-y-3 shadow-2xs">
+                  <div className="inline-flex items-center gap-2 text-sm font-semibold text-slate-950">
+                    <Terminal className="w-4 h-4 text-emerald-600" />
                     Image Endpoint Mapping
                   </div>
-                  <div className="space-y-1.5 font-mono text-[11px] text-slate-300">
+                  <div className="space-y-1.5 font-mono text-[11px] text-slate-700">
                     <div>POST /api/v1/images (auto generation / edit)</div>
-                    <div className="text-blue-300">
+                    <div className="text-blue-700 font-medium">
                       POST /api/v1/images/generations (application/json)
                     </div>
-                    <div className="text-blue-300">
+                    <div className="text-blue-700 font-medium">
                       POST /api/v1/images/edits (multipart/form-data &amp; JSON)
                     </div>
                     <div>X-FreeRouter-Protocol: images</div>
-                    <div className="text-emerald-400">
+                    <div className="text-emerald-700 font-medium">
                       Preferred modality filter: image-capable hosts only
                     </div>
                   </div>
@@ -755,51 +766,57 @@ print(msg.content)`,
           </AnimatePresence>
         </section>
 
-        {/* 04. Unified Model Search & Adaptation */}
+        {/* 04. Meta-Models, Smart Matching & Adaptation */}
         <section id="docs-recognition" className="space-y-4 scroll-mt-24">
           <h2 className="text-lg font-semibold text-slate-950">
-            04. Unified Model Search &amp; Adaptation
+            04. Meta-Models, Smart Model Search &amp; Adaptation
           </h2>
           <p className="text-sm text-slate-600 leading-relaxed">
-            Upstream AI providers often use different naming conventions and optional parameters.
-            FreeRouter indexes every active provider&apos;s live model list into a single unified
-            search engine: it strictly isolates modalities (<code className="font-mono">chat</code> vs{' '}
-            <code className="font-mono">embeddings</code> vs <code className="font-mono">image</code>
-            ), scores candidates on a 0–100% scale (exact ID, canonical alias, lexical tokens,
-            family, capabilities, and scale), adapts parameters per endpoint, and retries with
-            alternative models or stripped optional fields if an upstream host rejects a parameter.
+            Different OpenAI-compatible APIs name identical models differently (for example{' '}
+            <code className="font-mono">llama-3.3-70b-versatile</code>,{' '}
+            <code className="font-mono">meta-llama/llama-3.3-70b-instruct:free</code>,{' '}
+            <code className="font-mono">models/gemini-2.5-flash</code>, or bare IDs like{' '}
+            <code className="font-mono">gpt-4o</code>). FreeRouter merges two or more equivalent
+            models losslessly into a <strong className="text-slate-950">meta-model</strong> whose ID
+            is the shortest string among the merged IDs, routes requests to any healthy host serving
+            a member model using that host&apos;s native ID, and uses edit/token/scale similarity
+            when an unseen model ID is requested.
           </p>
           <div className="bg-white border border-slate-200/90 rounded-2xl overflow-x-auto shadow-2xs">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/70 font-medium text-slate-500">
-                  <th className="py-3 px-4">Client Request Format</th>
-                  <th className="py-3 px-4">Canonical / Target</th>
-                  <th className="py-3 px-4">Unified Search &amp; Adapter Behavior</th>
+                  <th className="py-3 px-4">Client Request / Pool Models</th>
+                  <th className="py-3 px-4">Meta-Model / Target</th>
+                  <th className="py-3 px-4">Routing &amp; Adapter Behavior</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 <tr className="hover:bg-slate-50/60 transition-colors">
-                  <td className="py-3 px-4 font-mono">provider/model-name:tag</td>
-                  <td className="py-3 px-4 font-mono text-slate-950">canonical vendor/slug</td>
+                  <td className="py-3 px-4 font-mono">
+                    llama-3.3-70b-versatile · meta-llama/llama-3.3-70b-instruct:free
+                  </td>
+                  <td className="py-3 px-4 font-mono text-slate-950">llama-3.3-70b-versatile</td>
                   <td className="py-3 px-4">
-                    Strips routing tags &amp; date stamps; matches prefixed or bare host IDs seamlessly
+                    Merged losslessly under the smallest ID; routes across all healthy member hosts
                   </td>
                 </tr>
                 <tr className="hover:bg-slate-50/60 transition-colors">
-                  <td className="py-3 px-4 font-mono">llama-3.3-70b-instruct-fp8</td>
-                  <td className="py-3 px-4 font-mono text-slate-950">
-                    meta-llama/llama-3.3-70b-instruct
+                  <td className="py-3 px-4 font-mono">
+                    gpt-4o · openai/gpt-4o · gpt-4o-2024-11-20
                   </td>
+                  <td className="py-3 px-4 font-mono text-slate-950">gpt-4o</td>
                   <td className="py-3 px-4">
-                    Normalizes version syntax and quantization suffixes across compatible hosts
+                    Works seamlessly with bare, prefixed, or dated OpenAI-compatible IDs
                   </td>
                 </tr>
                 <tr className="hover:bg-slate-50/60 transition-colors">
-                  <td className="py-3 px-4 font-mono">deepseek-reasoner</td>
-                  <td className="py-3 px-4 font-mono text-slate-950">deepseek/deepseek-r1</td>
+                  <td className="py-3 px-4 font-mono">
+                    models/gemini-2.5-flash · hf:org/model · anthropic.claude-...
+                  </td>
+                  <td className="py-3 px-4 font-mono text-slate-950">normalized family &amp; scale</td>
                   <td className="py-3 px-4">
-                    Canonical alias equivalence + reasoning capability prioritization
+                    Recognizes Gemini, Hugging Face, Bedrock, Fireworks, and custom bare IDs
                   </td>
                 </tr>
                 <tr className="hover:bg-slate-50/60 transition-colors">
@@ -813,7 +830,7 @@ print(msg.content)`,
                   <td className="py-3 px-4 font-mono">custom-assistant-id</td>
                   <td className="py-3 px-4 font-mono text-slate-950">closest compatible model</td>
                   <td className="py-3 px-4">
-                    Falls back to similarity scoring by inferred modality, tier, and capabilities
+                    Scores by edit distance, core tokens, modality, tier, and parameter scale
                   </td>
                 </tr>
               </tbody>
@@ -825,12 +842,14 @@ print(msg.content)`,
         <section id="docs-ratelimits" className="space-y-4 scroll-mt-24">
           <div className="space-y-1">
             <h2 className="text-lg font-semibold text-slate-950">
-              05. Rate Limits, Payload Caps &amp; Circuit Breakers
+              05. Per-Provider Rate Limits, Payload Caps &amp; Exponential Backoff
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Every public proxy route is protected by a per-IP sliding-window rate limiter set to{' '}
-              <strong className="text-slate-950 font-semibold">6 requests per second</strong>{' '}
-              (1,000 ms sliding window) so contributed upstream quotas remain fair and responsive.
+              FreeRouter enforces <strong className="text-slate-950 font-semibold">no global gateway rate limit</strong>.
+              Instead, each provider key in Key Vault can optionally define a limit per{' '}
+              <strong className="text-slate-950 font-semibold">second, minute, or day</strong> (with{' '}
+              <code className="font-mono">0</code> assuming no rate limits), or leave custom limits
+              disabled to rely on the upstream provider&apos;s native rate limit via exponential backoff.
             </p>
           </div>
 
@@ -838,16 +857,16 @@ print(msg.content)`,
             <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs">
               <div className="inline-flex items-center gap-2 text-sm font-semibold text-slate-950">
                 <Gauge className="w-4 h-4 text-blue-600" />
-                Proxy Rate Limit
+                Optional Provider Quotas
               </div>
               <p className="text-2xl font-bold font-mono tabular-nums text-slate-950">
-                6 req / sec
+                Sec · Min · Day
               </p>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Enforced per client IP across all <code className="font-mono">/api/v1/*</code>{' '}
-                routes (chat, responses, messages, completions, embeddings, and images) using a
-                sliding 1,000 ms window. Excess requests receive HTTP{' '}
-                <code className="font-mono">429</code> with <code className="font-mono">Retry-After</code>.
+                Set a positive request cap per second, minute, or day, or set{' '}
+                <code className="font-mono">0</code> for unlimited. When one host reaches its quota,
+                requests fail over to the next matching provider before returning HTTP{' '}
+                <code className="font-mono">429</code>.
               </p>
             </div>
 
@@ -869,33 +888,34 @@ print(msg.content)`,
             <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs">
               <div className="inline-flex items-center gap-2 text-sm font-semibold text-slate-950">
                 <Zap className="w-4 h-4 text-amber-600" />
-                Automatic Circuit Breakers
+                Native Exponential Backoff
               </div>
               <p className="text-2xl font-bold font-mono tabular-nums text-slate-950">
-                Up to 3 Hosts
+                15s → 30m
               </p>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Upstream <code className="font-mono">401/403</code> triggers a 5-minute cooldown,{' '}
-                <code className="font-mono">429</code> triggers 60s, and <code className="font-mono">5xx</code>{' '}
-                or redirects trigger immediate intra-request failover.
+                When custom limits are disabled, upstream <code className="font-mono">429</code>{' '}
+                triggers adaptive exponential backoff (doubling from 15s up to 30m, honoring{' '}
+                <code className="font-mono">Retry-After</code>) and resets on recovery;{' '}
+                <code className="font-mono">401/403</code> triggers 5m cooldown.
               </p>
             </div>
           </div>
 
-          <div className="bg-slate-950 text-slate-100 rounded-2xl border border-slate-800 overflow-hidden shadow-xs">
-            <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-800 text-xs text-slate-400">
-              <span className="font-mono text-slate-200">
-                Recommended HTTP 429 Backoff Helper (Respects 6 req/s Limit)
+          <div className="bg-white rounded-2xl border border-slate-200/90 overflow-hidden shadow-2xs">
+            <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50/80 border-b border-slate-200/80 text-xs text-slate-600">
+              <span className="font-mono text-slate-800">
+                Recommended HTTP 429 Backoff Helper (Respects Retry-After)
               </span>
               <button
                 type="button"
                 onClick={() => handleCopy('retry-helper', retrySnippet)}
-                className="inline-flex items-center gap-1.5 text-slate-300 hover:text-white transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-950 transition-colors cursor-pointer"
               >
                 {copiedKey === 'retry-helper' ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    <span className="text-emerald-400">Copied</span>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    <span className="text-emerald-700 font-medium">Copied</span>
                   </>
                 ) : (
                   <>
@@ -905,7 +925,7 @@ print(msg.content)`,
                 )}
               </button>
             </div>
-            <pre className="p-4 text-xs leading-relaxed overflow-x-auto font-mono text-slate-200">
+            <pre className="p-4 text-xs leading-relaxed overflow-x-auto font-mono text-slate-900 bg-slate-50/40">
               <code>{retrySnippet}</code>
             </pre>
           </div>
@@ -974,28 +994,30 @@ print(msg.content)`,
         <section id="docs-errors" className="space-y-4 scroll-mt-24">
           <h2 className="text-lg font-semibold text-slate-950">07. Error Formats &amp; Status Codes</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bg-slate-950 text-slate-100 border border-slate-800 rounded-2xl p-4 space-y-2">
-              <p className="text-xs font-mono text-blue-300">OpenAI / Responses Error Envelope</p>
-              <pre className="text-xs font-mono text-slate-200 overflow-x-auto">
+            <div className="bg-slate-50/70 text-slate-900 border border-slate-200/90 rounded-2xl p-4 space-y-2 shadow-2xs">
+              <p className="text-xs font-mono font-semibold text-blue-700">
+                OpenAI / Responses Error Envelope
+              </p>
+              <pre className="text-xs font-mono text-slate-800 overflow-x-auto">
                 <code>{`{
   "error": {
-    "message": "Rate limit exceeded (6 requests/second). Retry shortly.",
+    "message": "All matching providers have reached their configured rate limits. Retry shortly.",
     "type": "rate_limit_error",
     "code": "rate_limit_exceeded"
   }
 }`}</code>
               </pre>
             </div>
-            <div className="bg-slate-950 text-slate-100 border border-slate-800 rounded-2xl p-4 space-y-2">
-              <p className="text-xs font-mono text-emerald-300">
+            <div className="bg-slate-50/70 text-slate-900 border border-slate-200/90 rounded-2xl p-4 space-y-2 shadow-2xs">
+              <p className="text-xs font-mono font-semibold text-emerald-700">
                 Anthropic Messages (/api/v1/messages) Error Envelope
               </p>
-              <pre className="text-xs font-mono text-slate-200 overflow-x-auto">
+              <pre className="text-xs font-mono text-slate-800 overflow-x-auto">
                 <code>{`{
   "type": "error",
   "error": {
     "type": "rate_limit_error",
-    "message": "Rate limit exceeded (6 requests/second). Retry shortly."
+    "message": "All matching providers have reached their configured rate limits. Retry shortly."
   }
 }`}</code>
               </pre>
@@ -1034,7 +1056,7 @@ print(msg.content)`,
                 </tr>
                 <tr>
                   <td className="py-3 px-4 font-mono font-semibold text-amber-700">429</td>
-                  <td className="py-3 px-4">Client exceeded 6 requests/second sliding-window limit</td>
+                  <td className="py-3 px-4">All matching providers exhausted custom or native rate limits</td>
                   <td className="py-3 px-4">Wait per Retry-After header and apply jittered backoff</td>
                 </tr>
                 <tr>
@@ -1080,12 +1102,12 @@ print(msg.content)`,
               Active protocol adapter (chat, responses, anthropic, completions, embeddings, or images)
             </div>
             <div>
-              <span className="text-slate-950 font-semibold">X-RateLimit-Limit</span> — Maximum
-              requests allowed in the current window (6 req/s on public proxy endpoints)
+              <span className="text-slate-950 font-semibold">X-RateLimit-Limit</span> — Custom
+              provider quota when configured on the selected host (omitted if unlimited or native backoff)
             </div>
             <div>
               <span className="text-slate-950 font-semibold">X-RateLimit-Remaining</span> —
-              Remaining request quota in the current 1-second sliding window
+              Remaining quota on the selected provider when a custom rate limit is active
             </div>
             <div>
               <span className="text-slate-950 font-semibold">Retry-After</span> — Recommended wait

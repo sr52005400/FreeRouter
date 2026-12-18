@@ -1,15 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getProviderCandidateMetadata } from '@/lib/db';
+import { buildMetaModels, findMetaModelGroup } from '@/lib/meta-models';
 import { parseModelId } from '@/lib/model-recognizer';
 import { PUBLIC_PROXY_CORS_HEADERS, createCorsPreflightResponse } from '@/lib/proxy-handler';
 import { selectProviderCandidates } from '@/lib/router-selector';
 import {
-  PROXY_RATE_LIMIT_MAX_REQUESTS,
-  PROXY_RATE_LIMIT_WINDOW_MS,
-  buildRateLimitHeaders,
-  checkRateLimit,
   containsControlChars,
-  getClientIp,
   readJsonBodyLimited,
 } from '@/lib/security';
 
@@ -18,32 +14,6 @@ export async function OPTIONS() {
 }
 
 export async function POST(req: NextRequest) {
-  const rate = checkRateLimit(
-    'v1-resolve',
-    getClientIp(req),
-    PROXY_RATE_LIMIT_MAX_REQUESTS,
-    PROXY_RATE_LIMIT_WINDOW_MS
-  );
-  const rateHeaders = buildRateLimitHeaders(rate);
-  if (!rate.allowed) {
-    return NextResponse.json(
-      {
-        error: {
-          message: `Rate limit exceeded (${PROXY_RATE_LIMIT_MAX_REQUESTS} requests/second). Retry shortly.`,
-          type: 'rate_limit_error',
-          code: 'rate_limit_exceeded',
-        },
-      },
-      {
-        status: 429,
-        headers: {
-          ...PUBLIC_PROXY_CORS_HEADERS,
-          ...rateHeaders,
-        },
-      }
-    );
-  }
-
   const bodyRead = await readJsonBodyLimited(req, 64 * 1024);
   if (!bodyRead.ok) {
     return NextResponse.json(
@@ -91,9 +61,12 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json(
       { error: 'Database is temporarily unavailable. Retry shortly.' },
-      { status: 503, headers: { ...PUBLIC_PROXY_CORS_HEADERS, ...rateHeaders } }
+      { status: 503, headers: PUBLIC_PROXY_CORS_HEADERS }
     );
   }
+
+  const now = Date.now();
+  const metaCollection = buildMetaModels(candidates, now);
 
   const results = queries.map((query) => {
     const parsed = parseModelId(query);
@@ -104,13 +77,22 @@ export async function POST(req: NextRequest) {
         : parsed.modality === 'image'
           ? 'image'
           : 'chat');
-    const ranked = selectProviderCandidates(candidates, query, Date.now(), {
+    const ranked = selectProviderCandidates(candidates, query, now, {
       preferredModality,
     });
+    const metaGroup = findMetaModelGroup(query, metaCollection.groups);
 
     return {
       query,
       parsed,
+      meta_model: metaGroup
+        ? {
+            id: metaGroup.id,
+            is_meta_model: metaGroup.isMetaModel,
+            merged_models: metaGroup.mergedModels,
+            healthy_providers: metaGroup.healthyProviders,
+          }
+        : null,
       routable: ranked.length > 0,
       matched_providers: ranked.map((r, index) => ({
         provider_id: `route-${index + 1}`,
@@ -128,6 +110,6 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json(
     queries.length === 1 && !Array.isArray(body.models) ? results[0] : { results },
-    { headers: { ...PUBLIC_PROXY_CORS_HEADERS, ...rateHeaders } }
+    { headers: PUBLIC_PROXY_CORS_HEADERS }
   );
 }

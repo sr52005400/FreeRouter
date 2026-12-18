@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PROXY_RATE_LIMIT_MAX_REQUESTS,
-  PROXY_RATE_LIMIT_WINDOW_MS,
   buildRateLimitHeaders,
+  checkProviderRateLimit,
   checkRateLimit,
   containsControlChars,
+  getRateLimitWindowMs,
   isValidProviderId,
   readJsonBodyLimited,
   redactSensitiveTokens,
@@ -63,51 +63,64 @@ test('isValidProviderId enforces strict safe identifier bounds', () => {
   assert.equal(isValidProviderId('id with spaces'), false);
 });
 
-test('checkRateLimit enforces 6 requests per second in a true sliding window', () => {
-  assert.equal(PROXY_RATE_LIMIT_MAX_REQUESTS, 6);
-  assert.equal(PROXY_RATE_LIMIT_WINDOW_MS, 1000);
+test('checkProviderRateLimit enforces second, minute, and day windows and treats 0 or null as unlimited locally', () => {
+  assert.equal(getRateLimitWindowMs('second'), 1_000);
+  assert.equal(getRateLimitWindowMs('minute'), 60_000);
+  assert.equal(getRateLimitWindowMs('day'), 86_400_000);
 
-  const ns = `test-ns-6rps-${Date.now()}`;
   const t0 = 2_000_000;
 
-  for (let i = 0; i < 6; i++) {
-    const res = checkRateLimit(
-      ns,
-      'client-rps',
-      PROXY_RATE_LIMIT_MAX_REQUESTS,
-      PROXY_RATE_LIMIT_WINDOW_MS,
-      t0 + i * 100
-    );
-    assert.equal(res.allowed, true);
-    assert.equal(res.remaining, 5 - i);
+  // 0 = assumes no rate limits (enforced: false)
+  for (let i = 0; i < 15; i++) {
+    const unlimited = checkProviderRateLimit(`prov-zero-${t0}`, 0, 'second', t0 + i);
+    assert.equal(unlimited.allowed, true);
+    assert.equal(unlimited.enforced, false);
+    assert.deepEqual(buildRateLimitHeaders(unlimited), {});
   }
 
-  // 7th request inside 1,000 ms must be rejected
-  const blocked = checkRateLimit(
-    ns,
-    'client-rps',
-    PROXY_RATE_LIMIT_MAX_REQUESTS,
-    PROXY_RATE_LIMIT_WINDOW_MS,
-    t0 + 650
-  );
+  // null = disabled custom limit (uses native rate limit via exponential backoff)
+  const native = checkProviderRateLimit(`prov-null-${t0}`, null, null, t0);
+  assert.equal(native.allowed, true);
+  assert.equal(native.enforced, false);
+
+  // Per-second limit of 2
+  const pidSec = `prov-sec-${Date.now()}`;
+  assert.equal(checkProviderRateLimit(pidSec, 2, 'second', t0).allowed, true);
+  assert.equal(checkProviderRateLimit(pidSec, 2, 'second', t0 + 200).allowed, true);
+  const secBlocked = checkProviderRateLimit(pidSec, 2, 'second', t0 + 400);
+  assert.equal(secBlocked.allowed, false);
+  assert.equal(secBlocked.enforced, true);
+  assert.equal(secBlocked.retryAfterSeconds, 1);
+  assert.equal(buildRateLimitHeaders(secBlocked)['X-RateLimit-Limit'], '2');
+  assert.equal(checkProviderRateLimit(pidSec, 2, 'second', t0 + 1001).allowed, true);
+
+  // Per-minute limit of 2
+  const pidMin = `prov-min-${Date.now()}`;
+  assert.equal(checkProviderRateLimit(pidMin, 2, 'minute', t0).allowed, true);
+  assert.equal(checkProviderRateLimit(pidMin, 2, 'minute', t0 + 5_000).allowed, true);
+  const minBlocked = checkProviderRateLimit(pidMin, 2, 'minute', t0 + 10_000);
+  assert.equal(minBlocked.allowed, false);
+  assert.equal(minBlocked.retryAfterSeconds, 50);
+  assert.equal(checkProviderRateLimit(pidMin, 2, 'minute', t0 + 60_001).allowed, true);
+
+  // Per-day limit of 2
+  const pidDay = `prov-day-${Date.now()}`;
+  assert.equal(checkProviderRateLimit(pidDay, 2, 'day', t0).allowed, true);
+  assert.equal(checkProviderRateLimit(pidDay, 2, 'day', t0 + 1_000).allowed, true);
+  const dayBlocked = checkProviderRateLimit(pidDay, 2, 'day', t0 + 2_000);
+  assert.equal(dayBlocked.allowed, false);
+  assert.equal(checkProviderRateLimit(pidDay, 2, 'day', t0 + 86_400_001).allowed, true);
+});
+
+test('checkRateLimit handles high-volume quotas in O(1) memory without dropping enforcement', () => {
+  const ns = `test-large-${Date.now()}`;
+  const t0 = 86_400_000 * 10;
+  for (let i = 0; i < 2500; i++) {
+    const ok = checkRateLimit(ns, 'big-provider', 2500, 86_400_000, t0 + i);
+    assert.equal(ok.allowed, true);
+  }
+  const blocked = checkRateLimit(ns, 'big-provider', 2500, 86_400_000, t0 + 3000);
   assert.equal(blocked.allowed, false);
-  assert.equal(blocked.remaining, 0);
-  assert.equal(blocked.retryAfterSeconds, 1);
-
-  const blockedHeaders = buildRateLimitHeaders(blocked);
-  assert.equal(blockedHeaders['X-RateLimit-Limit'], '6');
-  assert.equal(blockedHeaders['X-RateLimit-Remaining'], '0');
-  assert.equal(blockedHeaders['Retry-After'], '1');
-
-  // Once the earliest timestamp (t0) ages past 1,000 ms, 1 slot opens again
-  const recovered = checkRateLimit(
-    ns,
-    'client-rps',
-    PROXY_RATE_LIMIT_MAX_REQUESTS,
-    PROXY_RATE_LIMIT_WINDOW_MS,
-    t0 + 1001
-  );
-  assert.equal(recovered.allowed, true);
 });
 
 test('readJsonBodyLimited rejects oversized payloads cleanly', async () => {
