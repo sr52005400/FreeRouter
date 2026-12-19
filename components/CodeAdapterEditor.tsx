@@ -195,7 +195,16 @@ function configureMonaco(monaco: MonacoInstance) {
 
   monaco.languages.registerCompletionItemProvider('javascript', {
     triggerCharacters: ['$', "'", '"'],
-    provideCompletionItems(model, position) {
+    provideCompletionItems(
+      model: {
+        getLineContent(lineNumber: number): string;
+        getWordUntilPosition(position: { lineNumber: number; column: number }): {
+          startColumn: number;
+          endColumn: number;
+        };
+      },
+      position: { lineNumber: number; column: number }
+    ) {
       const linePrefix = model.getLineContent(position.lineNumber).slice(0, position.column - 1);
       const word = model.getWordUntilPosition(position);
       const baseRange = {

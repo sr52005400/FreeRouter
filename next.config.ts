@@ -7,7 +7,16 @@ export default function createNextConfig(phase: string): NextConfig {
   return {
     distDir: isDevServer ? '.next-dev' : '.next',
     reactStrictMode: true,
-    serverExternalPackages: ['pg', 'firebase-admin'],
+    serverExternalPackages: [
+      'pg',
+      'firebase-admin',
+      'drizzle-orm',
+      '@google/genai',
+      '@ai-sdk/openai',
+      'ai',
+      '@octokit/rest',
+      'zod',
+    ],
     eslint: {
       ignoreDuringBuilds: true,
     },
