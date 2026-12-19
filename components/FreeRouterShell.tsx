@@ -7,6 +7,9 @@ import { LogOut, Menu, UserCheck, Waypoints, X } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthContext';
 import { ErrorBoundary } from './ErrorBoundary';
 import OverviewView from './OverviewView';
+import ChangelogView from './ChangelogView';
+import TosView from './TosView';
+import SuggestUpdateDialog from './SuggestUpdateDialog';
 import { getVaultStateAction } from '@/app/actions/vault';
 import { APP_VERSION } from '@/lib/changelog';
 import type { ActiveView, VaultPayload } from '@/lib/types';
@@ -19,23 +22,31 @@ function ViewLoadingFallback() {
   );
 }
 
-const PlaygroundView = dynamic(() => import('./PlaygroundView'), {
+function isChunkLoadError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return err.name === 'ChunkLoadError' || /Loading chunk .* failed/i.test(err.message);
+}
+
+function loadWithRetry<T>(loader: () => Promise<T>): () => Promise<T> {
+  return async () => {
+    try {
+      return await loader();
+    } catch (err) {
+      if (!isChunkLoadError(err)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      return loader();
+    }
+  };
+}
+
+const PlaygroundView = dynamic(loadWithRetry(() => import('./PlaygroundView')), {
   loading: ViewLoadingFallback,
 });
-const KeyVaultView = dynamic(() => import('./KeyVaultView'), {
+const KeyVaultView = dynamic(loadWithRetry(() => import('./KeyVaultView')), {
   loading: ViewLoadingFallback,
 });
-const DocsView = dynamic(() => import('./DocsView'), {
+const DocsView = dynamic(loadWithRetry(() => import('./DocsView')), {
   loading: ViewLoadingFallback,
-});
-const ChangelogView = dynamic(() => import('./ChangelogView'), {
-  loading: ViewLoadingFallback,
-});
-const TosView = dynamic(() => import('./TosView'), {
-  loading: ViewLoadingFallback,
-});
-const SuggestUpdateDialog = dynamic(() => import('./SuggestUpdateDialog'), {
-  ssr: false,
 });
 
 const EMPTY_VAULT: VaultPayload = {

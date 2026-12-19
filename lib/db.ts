@@ -4,6 +4,20 @@ import { db } from '../src/db/index.ts';
 import { providers, requestLogs, type ProviderRecord } from '../src/db/schema.ts';
 import { getOrCreateUser } from '../src/db/users.ts';
 import { decryptApiKey, encryptApiKey } from './crypto';
+import {
+  CANDIDATE_CACHE_TTL_MS,
+  applyCooldownRecovery,
+  getMemoryStore,
+  invalidateCandidateCache,
+  isMemoryStoreEnabled,
+  normalizeProviderType,
+  normalizeRateLimitUnit,
+  normalizeStatus,
+  resetMemoryStoreForTests,
+  safeParseModels,
+  toOwnerView,
+  wrapDbError,
+} from './db-shared';
 import { buildMetaModels } from './meta-models';
 import {
   computeNextFailureState,
@@ -19,162 +33,12 @@ import type {
   RequestLogView,
 } from './types';
 
+export { resetMemoryStoreForTests };
 export type { OwnerProviderView, PoolStats, ProviderType, RateLimitUnit, RequestLogView };
 export type PublicProviderView = OwnerProviderView;
 
 export interface DecryptedProviderCandidate extends ProviderCandidateInput {
   apiKey: string;
-}
-
-const CANDIDATE_CACHE_TTL_MS = 5_000;
-
-interface MemoryLogRecord {
-  id: string;
-  requestedModel: string;
-  resolvedModel: string;
-  providerId: string | null;
-  statusCode: number;
-  latencyMs: number;
-  streaming: boolean;
-  createdAt: number;
-}
-
-interface MemoryStoreState {
-  providers: Map<string, ProviderRecord>;
-  logs: MemoryLogRecord[];
-}
-
-declare global {
-  var __freeRouterCandidateCache: ProviderCandidateInput[] | undefined;
-  var __freeRouterCandidateCacheAt: number | undefined;
-  var __freeRouterLogInsertCount: number | undefined;
-  var __freeRouterMemoryStore: MemoryStoreState | undefined;
-}
-
-function isMemoryStoreEnabled(): boolean {
-  return process.env.FREEROUTER_USE_MEMORY_DB === '1';
-}
-
-function getMemoryStore(): MemoryStoreState {
-  if (!globalThis.__freeRouterMemoryStore) {
-    globalThis.__freeRouterMemoryStore = {
-      providers: new Map<string, ProviderRecord>(),
-      logs: [],
-    };
-  }
-  return globalThis.__freeRouterMemoryStore;
-}
-
-export function resetMemoryStoreForTests(): void {
-  globalThis.__freeRouterMemoryStore = {
-    providers: new Map<string, ProviderRecord>(),
-    logs: [],
-  };
-  invalidateCandidateCache();
-}
-
-function invalidateCandidateCache() {
-  globalThis.__freeRouterCandidateCache = undefined;
-  globalThis.__freeRouterCandidateCacheAt = undefined;
-}
-
-function safeParseModels(jsonStr: string): string[] {
-  try {
-    const parsed = JSON.parse(jsonStr);
-    if (Array.isArray(parsed)) {
-      return parsed.filter(
-        (item): item is string => typeof item === 'string' && item.trim().length > 0
-      );
-    }
-  } catch {
-    // ignore malformed json
-  }
-  return [];
-}
-
-function normalizeStatus(raw: string): ProviderStatus {
-  if (raw === 'healthy' || raw === 'degraded' || raw === 'cooldown' || raw === 'disabled') {
-    return raw;
-  }
-  return 'healthy';
-}
-
-function normalizeRateLimitUnit(raw: string | null | undefined): RateLimitUnit | null {
-  if (raw === 'second' || raw === 'minute' || raw === 'day') {
-    return raw;
-  }
-  return null;
-}
-
-function normalizeProviderType(raw: string | null | undefined): ProviderType {
-  return raw === 'code' ? 'code' : 'openai';
-}
-
-function safeParseCodePackages(jsonStr: string | null | undefined): string[] {
-  if (!jsonStr) return [];
-  try {
-    const parsed = JSON.parse(jsonStr);
-    if (Array.isArray(parsed)) {
-      return parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
-    }
-  } catch {
-    // ignore malformed json
-  }
-  return [];
-}
-
-function toOwnerView(row: ProviderRecord): OwnerProviderView {
-  const now = Date.now();
-  const baseStatus = normalizeStatus(row.status);
-  const effectiveStatus: ProviderStatus =
-    baseStatus === 'cooldown' && row.cooldownUntil && row.cooldownUntil <= now
-      ? 'healthy'
-      : baseStatus;
-  const providerType = normalizeProviderType(row.providerType);
-
-  return {
-    id: row.id,
-    label: row.label,
-    baseUrl: row.baseUrl,
-    providerType,
-    hasCode: Boolean(row.encryptedCode && row.codeIv && row.codeAuthTag),
-    codePackages: safeParseCodePackages(row.codePackagesJson),
-    models: safeParseModels(row.modelsJson),
-    status: effectiveStatus,
-    healthScore: Number(row.healthScore.toFixed(1)),
-    avgLatencyMs: row.avgLatencyMs,
-    totalRequests: row.totalRequests,
-    failedRequests: row.failedRequests,
-    consecutiveFailures: row.consecutiveFailures,
-    lastError: row.lastError ? redactSensitiveTokens(row.lastError) : null,
-    lastCheckedAt: row.lastCheckedAt,
-    lastUsedAt: row.lastUsedAt,
-    cooldownUntil: row.cooldownUntil,
-    rateLimitCount: row.rateLimitCount ?? null,
-    rateLimitUnit: normalizeRateLimitUnit(row.rateLimitUnit),
-    tosAcceptedVersion: row.tosAcceptedVersion || null,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  };
-}
-
-function applyCooldownRecovery(items: ProviderCandidateInput[], now: number): ProviderCandidateInput[] {
-  return items.map((item) => {
-    const recoveredStatus: ProviderStatus =
-      item.status === 'cooldown' && item.cooldownUntil && item.cooldownUntil <= now
-        ? 'healthy'
-        : item.status;
-    return {
-      ...item,
-      status: recoveredStatus,
-      cooldownUntil: item.cooldownUntil && item.cooldownUntil > now ? item.cooldownUntil : null,
-    };
-  });
-}
-
-function wrapDbError(context: string, error: unknown): never {
-  console.error(`Database error (${context}):`, error);
-  throw new Error('Database query failed. Please try again later.', { cause: error });
 }
 
 export async function listProvidersForOwner(ownerUid: string): Promise<OwnerProviderView[]> {

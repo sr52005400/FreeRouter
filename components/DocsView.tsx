@@ -17,26 +17,23 @@ import {
   Zap,
 } from 'lucide-react';
 import { APP_VERSION } from '@/lib/changelog';
+import {
+  DOC_SECTIONS,
+  DOCS_DIAGNOSTIC_HEADERS,
+  DOCS_ENDPOINTS,
+  DOCS_QUICKSTART_TABS,
+  DOCS_RETRY_SNIPPET,
+  DOCS_STATUS_CODES,
+  getDocsSnippets,
+  type CodeTab,
+  type ProtocolGuideTab,
+} from '@/lib/docs-content';
 import type { ActiveView } from '@/lib/types';
 
 interface DocsViewProps {
   baseApiUrl: string;
   onNavigate?: (view: ActiveView) => void;
 }
-
-type CodeTab = 'curl' | 'typescript' | 'responses' | 'anthropic' | 'images' | 'python';
-type ProtocolGuideTab = 'responses' | 'anthropic' | 'images';
-
-const DOC_SECTIONS = [
-  { id: 'docs-quickstart', label: '01. Quickstart Integration' },
-  { id: 'docs-endpoints', label: '02. Endpoint Reference' },
-  { id: 'docs-protocols', label: '03. Protocol & Media Guides' },
-  { id: 'docs-recognition', label: '04. Model Search & Adaptation' },
-  { id: 'docs-ratelimits', label: '05. Rate Limits & Circuit Breakers' },
-  { id: 'docs-security', label: '06. Encryption & Trust Model' },
-  { id: 'docs-errors', label: '07. Errors & Troubleshooting' },
-  { id: 'docs-headers', label: '08. Diagnostic Headers' },
-] as const;
 
 export default function DocsView({ baseApiUrl, onNavigate }: DocsViewProps) {
   const [activeTab, setActiveTab] = useState<CodeTab>('curl');
@@ -65,134 +62,7 @@ export default function DocsView({ baseApiUrl, onNavigate }: DocsViewProps) {
     return () => observer.disconnect();
   }, []);
 
-  const originUrl = baseApiUrl.replace(/\/api\/v1$/, '');
-
-  const snippets: Record<CodeTab, string> = {
-    curl: `# Chat Completions (zero API key required)
-curl -X POST "${baseApiUrl}/chat/completions" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "model": "gpt-4o-mini",
-    "messages": [
-      { "role": "user", "content": "Summarize how a passthrough AI gateway works." }
-    ],
-    "stream": false
-  }'`,
-    typescript: `import OpenAI from "openai";
-
-const client = new OpenAI({
-  baseURL: "${baseApiUrl}",
-  apiKey: "not-required", // FreeRouter requires no client API key
-});
-
-const stream = await client.chat.completions.create({
-  model: "gpt-4o",
-  messages: [{ role: "user", content: "Explain stateless streaming proxies." }],
-  stream: true,
-});
-
-for await (const chunk of stream) {
-  process.stdout.write(chunk.choices[0]?.delta?.content ?? "");
-}`,
-    responses: `import OpenAI from "openai";
-
-const client = new OpenAI({
-  baseURL: "${baseApiUrl}",
-  apiKey: "not-required",
-});
-
-// Streaming Responses API
-const stream = await client.responses.create({
-  model: "gpt-4o",
-  instructions: "Be concise and clear.",
-  input: [
-    { role: "user", content: [{ type: "input_text", text: "List 3 circuit breaker states." }] }
-  ],
-  reasoning: { effort: "medium" },
-  max_output_tokens: 400,
-  stream: true,
-});
-
-for await (const event of stream) {
-  if (event.type === "response.output_text.delta") {
-    process.stdout.write(event.delta);
-  }
-}`,
-    anthropic: `import Anthropic from "@anthropic-ai/sdk";
-
-// The Anthropic SDK appends /v1/messages to baseURL -> ${originUrl}/api/v1/messages
-const client = new Anthropic({
-  baseURL: "${originUrl}/api",
-  apiKey: "not-required",
-});
-
-const message = await client.messages.create({
-  model: "claude-3.5-sonnet",
-  system: "Respond concisely.",
-  max_tokens: 1024,
-  messages: [{ role: "user", content: "Hello via /api/v1/messages!" }],
-});
-
-console.log(message.content);`,
-    images: `# 1) Image Generation (JSON)
-curl -X POST "${baseApiUrl}/images/generations" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "model": "gpt-image-1",
-    "prompt": "Minimal architectural pavilion in soft morning light",
-    "size": "1024x1024"
-  }'
-
-# 2) Image Editing (multipart/form-data upload)
-curl -X POST "${baseApiUrl}/images/edits" \\
-  -F "model=gpt-image-1" \\
-  -F "image=@input.png" \\
-  -F "prompt=Add warm golden sunset lighting"`,
-    python: `from openai import OpenAI
-from anthropic import Anthropic
-
-# 1) OpenAI SDK (Chat, Responses, Embeddings, Images)
-openai_client = OpenAI(base_url="${baseApiUrl}", api_key="not-required")
-resp = openai_client.responses.create(
-    model="gpt-4o-mini",
-    input="Summarize merge sort complexity.",
-)
-print(resp.output_text)
-
-# 2) Anthropic Python SDK (resolves to /api/v1/messages)
-ant_client = Anthropic(base_url="${originUrl}/api", api_key="not-required")
-msg = ant_client.messages.create(
-    model="claude-3-5-sonnet",
-    max_tokens=512,
-    messages=[{"role": "user", "content": "Compare SSE and WebSockets."}],
-)
-print(msg.content)`,
-  };
-
-  const tabPaths: Record<CodeTab, string> = {
-    curl: `${baseApiUrl}/chat/completions`,
-    typescript: `${baseApiUrl}/chat/completions`,
-    responses: `${baseApiUrl}/responses`,
-    anthropic: `${baseApiUrl}/messages`,
-    images: `${baseApiUrl}/images`,
-    python: `${baseApiUrl} · ${baseApiUrl}/messages`,
-  };
-
-  const retrySnippet = `async function callWithRateLimitRetry(url: string, payload: unknown, maxRetries = 3) {
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    if (res.status !== 429 || attempt === maxRetries) return res;
-
-    const retryAfterSec = Number(res.headers.get("Retry-After") ?? "1");
-    const delayMs = Math.max(250, retryAfterSec * 1000) + attempt * 200;
-    await new Promise((resolve) => setTimeout(resolve, delayMs));
-  }
-}`;
+  const { originUrl, snippets, tabPaths } = getDocsSnippets(baseApiUrl);
 
   const handleCopy = async (id: string, text: string) => {
     try {
@@ -343,16 +213,7 @@ print(msg.content)`,
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h2 className="text-lg font-semibold text-slate-950">01. Quickstart Integration</h2>
             <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 border border-slate-200/70 rounded-xl">
-              {(
-                [
-                  { id: 'curl', label: 'cURL' },
-                  { id: 'typescript', label: 'Chat SDK' },
-                  { id: 'responses', label: 'Responses API' },
-                  { id: 'anthropic', label: 'Messages API' },
-                  { id: 'images', label: 'Images' },
-                  { id: 'python', label: 'Python SDKs' },
-                ] as const
-              ).map((tab) => {
+              {DOCS_QUICKSTART_TABS.map((tab) => {
                 const isSelected = activeTab === tab.id;
                 return (
                   <button
@@ -384,7 +245,7 @@ print(msg.content)`,
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.96 }}
-                onClick={() => handleCopy('quickstart', snippets[activeTab])}
+                onClick={() => void handleCopy('quickstart', snippets[activeTab])}
                 className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-950 transition-colors shrink-0 cursor-pointer"
               >
                 <AnimatePresence mode="wait" initial={false}>
@@ -441,74 +302,7 @@ print(msg.content)`,
           </div>
 
           <div className="bg-white border border-slate-200/90 rounded-2xl divide-y divide-slate-100 shadow-2xs overflow-hidden">
-            {[
-              {
-                method: 'GET',
-                path: '/api/v1',
-                auth: 'Public',
-                desc: 'Service capability manifest returning supported protocols, active rate-limit policy, endpoint map, and anonymized pool health counts.',
-              },
-              {
-                method: 'GET',
-                path: '/api/v1/models',
-                auth: 'Public',
-                desc: 'Returns an OpenAI-compatible list of live models actually hosted by active, healthy pool providers, enriched with canonical IDs, vendor metadata, and capabilities.',
-              },
-              {
-                method: 'POST',
-                path: '/api/v1/models/resolve',
-                auth: 'Public',
-                desc: 'Runs the Unified Model Search engine on a requested model string (or array up to 20 items) and previews candidate match scores and anonymized routes without executing inference.',
-              },
-              {
-                method: 'POST',
-                path: '/api/v1/chat/completions',
-                auth: 'Public',
-                desc: 'Full OpenAI Chat Completions passthrough. Supports SSE streaming (stream: true), tool calling, structured response_format, reasoning_effort, and multi-provider failover.',
-              },
-              {
-                method: 'POST',
-                path: '/api/v1/responses',
-                auth: 'Public',
-                desc: 'OpenAI Responses API gateway supporting instructions, polymorphic input arrays, function_call items, reasoning summaries, and response.output_text.delta SSE streaming.',
-              },
-              {
-                method: 'POST',
-                path: '/api/v1/messages',
-                auth: 'Public',
-                desc: 'Anthropic Messages gateway supporting direct POSTs, SDK routing (baseURL: /api), /api/v1/messages/count_tokens, system prompts, thinking blocks, tools, and Anthropic SSE events.',
-              },
-              {
-                method: 'POST',
-                path: '/api/v1/images',
-                auth: 'Public',
-                desc: 'Unified image generation & editing gateway for providers supporting image models. Accepts JSON generation/edit requests or multipart/form-data uploads, automatically routing to /images/generations or /images/edits.',
-              },
-              {
-                method: 'POST',
-                path: '/api/v1/images/generations',
-                auth: 'Public',
-                desc: 'OpenAI-compatible image generation endpoint routed exclusively to active providers hosting image-capable models (e.g. gpt-image-1, dall-e-3, imagen-3, flux).',
-              },
-              {
-                method: 'POST',
-                path: '/api/v1/images/edits',
-                auth: 'Public',
-                desc: 'Image editing and inpainting passthrough supporting multipart/form-data image uploads (up to 32 MB) as well as JSON payloads.',
-              },
-              {
-                method: 'POST',
-                path: '/api/v1/completions',
-                auth: 'Public',
-                desc: 'Text prompt completions passthrough routed through the healthy provider selector and model adapter.',
-              },
-              {
-                method: 'POST',
-                path: '/api/v1/embeddings',
-                auth: 'Public',
-                desc: 'Vector embeddings passthrough matching embedding-capable models in the encrypted provider pool.',
-              },
-            ].map((ep) => (
+            {DOCS_ENDPOINTS.map((ep) => (
               <div
                 key={ep.path}
                 className="p-5 space-y-1.5 hover:bg-slate-50/70 transition-colors"
@@ -618,9 +412,11 @@ print(msg.content)`,
                       provider parameters.
                     </li>
                     <li>
-                      Responses return <code className="font-mono text-slate-950">object: &quot;response&quot;</code>,{' '}
+                      Responses return{' '}
+                      <code className="font-mono text-slate-950">object: &quot;response&quot;</code>,{' '}
                       <code className="font-mono text-slate-950">output[]</code> items, top-level{' '}
-                      <code className="font-mono text-slate-950">output_text</code>, and detailed token usage.
+                      <code className="font-mono text-slate-950">output_text</code>, and detailed
+                      token usage.
                     </li>
                   </ul>
                 </div>
@@ -674,10 +470,10 @@ print(msg.content)`,
                       <code className="font-mono text-slate-950">/api/v1/messages/count_tokens</code>.
                     </li>
                     <li>
-                      Translates <code className="font-mono text-slate-950">system</code> strings/blocks,{' '}
-                      <code className="font-mono text-slate-950">stop_sequences</code>, multimodal images,{' '}
-                      <code className="font-mono text-slate-950">tool_use</code>, and{' '}
-                      <code className="font-mono text-slate-950">tool_result</code>.
+                      Translates <code className="font-mono text-slate-950">system</code>{' '}
+                      strings/blocks, <code className="font-mono text-slate-950">stop_sequences</code>,
+                      multimodal images, <code className="font-mono text-slate-950">tool_use</code>,
+                      and <code className="font-mono text-slate-950">tool_result</code>.
                     </li>
                     <li>
                       Reasoning models emit native{' '}
@@ -735,9 +531,9 @@ print(msg.content)`,
                       <code className="font-mono">flux</code>).
                     </li>
                     <li>
-                      Supports up to 32 MB multipart image/mask uploads and forwards either JSON
-                      (<code className="font-mono">url</code> / <code className="font-mono">b64_json</code>) or binary{' '}
-                      <code className="font-mono">image/*</code> outputs.
+                      Supports up to 32 MB multipart image/mask uploads and forwards either JSON (
+                      <code className="font-mono">url</code> / <code className="font-mono">b64_json</code>)
+                      or binary <code className="font-mono">image/*</code> outputs.
                     </li>
                   </ul>
                 </div>
@@ -845,11 +641,13 @@ print(msg.content)`,
               05. Per-Provider Rate Limits, Payload Caps &amp; Exponential Backoff
             </h2>
             <p className="text-sm text-slate-600 leading-relaxed">
-              FreeRouter enforces <strong className="text-slate-950 font-semibold">no global gateway rate limit</strong>.
+              FreeRouter enforces{' '}
+              <strong className="text-slate-950 font-semibold">no global gateway rate limit</strong>.
               Instead, each provider key in Key Vault can optionally define a limit per{' '}
               <strong className="text-slate-950 font-semibold">second, minute, or day</strong> (with{' '}
               <code className="font-mono">0</code> assuming no rate limits), or leave custom limits
-              disabled to rely on the upstream provider&apos;s native rate limit via exponential backoff.
+              disabled to rely on the upstream provider&apos;s native rate limit via exponential
+              backoff.
             </p>
           </div>
 
@@ -909,7 +707,7 @@ print(msg.content)`,
               </span>
               <button
                 type="button"
-                onClick={() => handleCopy('retry-helper', retrySnippet)}
+                onClick={() => void handleCopy('retry-helper', DOCS_RETRY_SNIPPET)}
                 className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-950 transition-colors cursor-pointer"
               >
                 {copiedKey === 'retry-helper' ? (
@@ -926,7 +724,7 @@ print(msg.content)`,
               </button>
             </div>
             <pre className="p-4 text-xs leading-relaxed overflow-x-auto font-mono text-slate-900 bg-slate-50/40">
-              <code>{retrySnippet}</code>
+              <code>{DOCS_RETRY_SNIPPET}</code>
             </pre>
           </div>
         </section>
@@ -992,7 +790,9 @@ print(msg.content)`,
 
         {/* 07. Errors & Troubleshooting */}
         <section id="docs-errors" className="space-y-4 scroll-mt-24">
-          <h2 className="text-lg font-semibold text-slate-950">07. Error Formats &amp; Status Codes</h2>
+          <h2 className="text-lg font-semibold text-slate-950">
+            07. Error Formats &amp; Status Codes
+          </h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="bg-slate-50/70 text-slate-900 border border-slate-200/90 rounded-2xl p-4 space-y-2 shadow-2xs">
               <p className="text-xs font-mono font-semibold text-blue-700">
@@ -1034,36 +834,15 @@ print(msg.content)`,
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                <tr>
-                  <td className="py-3 px-4 font-mono font-semibold text-slate-950">400</td>
-                  <td className="py-3 px-4">Malformed JSON, missing model, or invalid Base URL</td>
-                  <td className="py-3 px-4">Verify JSON body and valid non-control model ID string</td>
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-mono font-semibold text-slate-950">405</td>
-                  <td className="py-3 px-4">Unsupported HTTP method on a public inference route</td>
-                  <td className="py-3 px-4">Use GET for /api/v1/models and POST for inference endpoints</td>
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-mono font-semibold text-slate-950">404</td>
-                  <td className="py-3 px-4">No healthy provider available for requested modality</td>
-                  <td className="py-3 px-4">Contribute a compatible key in Key Vault or wait for cooldown recovery</td>
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-mono font-semibold text-slate-950">413</td>
-                  <td className="py-3 px-4">Request body exceeded 32 MB agentic proxy payload cap</td>
-                  <td className="py-3 px-4">Trim base64 attachments or older turn context</td>
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-mono font-semibold text-amber-700">429</td>
-                  <td className="py-3 px-4">All matching providers exhausted custom or native rate limits</td>
-                  <td className="py-3 px-4">Wait per Retry-After header and apply jittered backoff</td>
-                </tr>
-                <tr>
-                  <td className="py-3 px-4 font-mono font-semibold text-red-700">502</td>
-                  <td className="py-3 px-4">All ranked upstream providers failed or timed out</td>
-                  <td className="py-3 px-4">Check Key Vault provider health or retry once cooldown expires</td>
-                </tr>
+                {DOCS_STATUS_CODES.map((row) => (
+                  <tr key={row.status}>
+                    <td className={`py-3 px-4 font-mono font-semibold ${row.tone}`}>
+                      {row.status}
+                    </td>
+                    <td className="py-3 px-4">{row.meaning}</td>
+                    <td className="py-3 px-4">{row.action}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -1081,38 +860,11 @@ print(msg.content)`,
         <section id="docs-headers" className="space-y-3 scroll-mt-24">
           <h2 className="text-lg font-semibold text-slate-950">08. Response Diagnostic Headers</h2>
           <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2.5 text-xs font-mono text-slate-700 shadow-2xs">
-            <div>
-              <span className="text-slate-950 font-semibold">X-FreeRouter-Provider</span> — Anonymized
-              pool route indicator (no contributor identity exposed)
-            </div>
-            <div>
-              <span className="text-slate-950 font-semibold">X-FreeRouter-Resolved-Model</span> —
-              Concrete model ID forwarded upstream
-            </div>
-            <div>
-              <span className="text-slate-950 font-semibold">X-FreeRouter-Similarity</span> — Unified
-              search similarity score (0–100) for the selected model
-            </div>
-            <div>
-              <span className="text-slate-950 font-semibold">X-FreeRouter-Latency-Ms</span> —
-              Measured upstream time-to-first-byte in ms
-            </div>
-            <div>
-              <span className="text-slate-950 font-semibold">X-FreeRouter-Protocol</span> —
-              Active protocol adapter (chat, responses, anthropic, completions, embeddings, or images)
-            </div>
-            <div>
-              <span className="text-slate-950 font-semibold">X-RateLimit-Limit</span> — Custom
-              provider quota when configured on the selected host (omitted if unlimited or native backoff)
-            </div>
-            <div>
-              <span className="text-slate-950 font-semibold">X-RateLimit-Remaining</span> —
-              Remaining quota on the selected provider when a custom rate limit is active
-            </div>
-            <div>
-              <span className="text-slate-950 font-semibold">Retry-After</span> — Recommended wait
-              time in seconds when HTTP 429 is returned
-            </div>
+            {DOCS_DIAGNOSTIC_HEADERS.map((header) => (
+              <div key={header.name}>
+                <span className="text-slate-950 font-semibold">{header.name}</span> — {header.desc}
+              </div>
+            ))}
           </div>
         </section>
       </div>

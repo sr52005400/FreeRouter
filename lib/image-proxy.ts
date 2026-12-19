@@ -13,7 +13,14 @@ import {
   stripUnsupportedParamsFromError,
 } from './payload-adapter';
 import { APP_VERSION } from './changelog';
-import { PUBLIC_PROXY_CORS_HEADERS } from './proxy-handler';
+import {
+  MAX_UPSTREAM_ERROR_BYTES,
+  PUBLIC_PROXY_CORS_HEADERS,
+  buildSuccessRoutingHeaders,
+  deferWork,
+  formatProtocolError,
+  isRetryableHealthStatus,
+} from './proxy-shared';
 import { createConnectAbortSignal } from './proxy-stream';
 import { parseRetryAfterSeconds, selectProviderCandidates } from './router-selector';
 import {
@@ -31,27 +38,6 @@ export type ImageProxyMode = 'auto' | 'generations' | 'edits';
 const IMAGE_CONNECT_TIMEOUT_MS = 300_000;
 const MAX_IMAGE_REQUEST_BYTES = 32 * 1024 * 1024;
 const MAX_IMAGE_RESPONSE_BYTES = 32 * 1024 * 1024;
-const MAX_UPSTREAM_ERROR_BYTES = 16 * 1024;
-
-function deferWork(fn: () => void | Promise<void>) {
-  setImmediate(() => {
-    Promise.resolve()
-      .then(fn)
-      .catch(() => {
-        // telemetry failures must never impact proxy responses
-      });
-  });
-}
-
-function isRetryableHealthStatus(status: number): boolean {
-  return (
-    status === 401 ||
-    status === 403 ||
-    status === 429 ||
-    status >= 500 ||
-    (status >= 300 && status < 400)
-  );
-}
 
 function imageErrorResponse(
   status: number,
@@ -60,20 +46,7 @@ function imageErrorResponse(
   extra?: Record<string, unknown>,
   extraHeaders?: Record<string, string>
 ): NextResponse {
-  const headers = extraHeaders
-    ? { ...PUBLIC_PROXY_CORS_HEADERS, ...extraHeaders }
-    : PUBLIC_PROXY_CORS_HEADERS;
-  return NextResponse.json(
-    {
-      error: {
-        message,
-        type: status >= 500 ? 'upstream_error' : 'invalid_request_error',
-        code,
-        ...extra,
-      },
-    },
-    { status, headers }
-  );
+  return formatProtocolError('images', status, message, code, extra, extraHeaders);
 }
 
 async function readBodyBytesLimited(
@@ -588,16 +561,14 @@ export async function handleImagePassthrough(
         ? sanitizeHeaderValue(upstreamContentType)
         : 'application/json; charset=utf-8';
 
-      const responseHeaders: Record<string, string> = {
-        ...PUBLIC_PROXY_CORS_HEADERS,
-        ...rateHeaders,
-        'Content-Type': safeResponseContentType,
-        'X-FreeRouter-Provider': 'Healthy Pool Route',
-        'X-FreeRouter-Resolved-Model': sanitizeHeaderValue(effectiveModel),
-        'X-FreeRouter-Similarity': String(effectiveScore),
-        'X-FreeRouter-Latency-Ms': String(ttfbMs),
-        'X-FreeRouter-Protocol': 'images',
-      };
+      const responseHeaders = buildSuccessRoutingHeaders({
+        protocol: 'images',
+        effectiveModel,
+        effectiveScore,
+        latencyMs: ttfbMs,
+        rateHeaders,
+        contentType: safeResponseContentType,
+      });
 
       return new NextResponse(
         resBytes.bytes.buffer.slice(

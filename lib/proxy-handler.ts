@@ -24,6 +24,16 @@ import {
   translateChatJsonToResponses,
   translateResponsesRequestToChat,
 } from './protocol-translator';
+import {
+  MAX_UPSTREAM_ERROR_BYTES,
+  PUBLIC_PROXY_CORS_HEADERS,
+  type ProxyProtocolMode,
+  buildSuccessRoutingHeaders,
+  createCorsPreflightResponse,
+  deferWork,
+  formatProtocolError,
+  isRetryableHealthStatus,
+} from './proxy-shared';
 import { createConnectAbortSignal, createIdleProtectedStream } from './proxy-stream';
 import { parseRetryAfterSeconds, selectProviderCandidates } from './router-selector';
 import {
@@ -32,28 +42,11 @@ import {
   containsControlChars,
   readJsonBodyLimited,
   readResponseTextLimited,
-  sanitizeHeaderValue,
   sanitizeUpstreamError,
 } from './security';
 import { assertSafeOutboundUrl, buildUpstreamEndpoint } from './url-safety';
 
-export type ProxyProtocolMode =
-  | 'chat'
-  | 'completions'
-  | 'embeddings'
-  | 'responses'
-  | 'anthropic'
-  | 'images';
-
-export const PUBLIC_PROXY_CORS_HEADERS: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers':
-    'Content-Type, Authorization, X-Title, HTTP-Referer, x-api-key, anthropic-version, anthropic-beta, OpenAI-Beta',
-  'Access-Control-Expose-Headers':
-    'X-FreeRouter-Provider, X-FreeRouter-Resolved-Model, X-FreeRouter-Similarity, X-FreeRouter-Latency-Ms, X-FreeRouter-Protocol, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After',
-  'X-Content-Type-Options': 'nosniff',
-};
+export { PUBLIC_PROXY_CORS_HEADERS, createCorsPreflightResponse, type ProxyProtocolMode };
 
 const CONNECT_TIMEOUT_STREAM_MS = 180_000;
 const CONNECT_TIMEOUT_JSON_MS = 300_000;
@@ -61,68 +54,6 @@ const STREAM_IDLE_TIMEOUT_MS = 0; // Unlimited stream duration & zero idle cutof
 const STREAM_HEARTBEAT_MS = 15_000; // Non-intrusive SSE comment keepalive prevents proxy drops
 const MAX_REQUEST_BYTES = 32 * 1024 * 1024;
 const MAX_UPSTREAM_JSON_BYTES = 32 * 1024 * 1024;
-const MAX_UPSTREAM_ERROR_BYTES = 16 * 1024;
-
-export function createCorsPreflightResponse(): NextResponse {
-  return new NextResponse(null, { status: 204, headers: PUBLIC_PROXY_CORS_HEADERS });
-}
-
-function formatProtocolError(
-  protocol: ProxyProtocolMode,
-  status: number,
-  message: string,
-  code: string,
-  extra?: Record<string, unknown>,
-  extraHeaders?: Record<string, string>
-): NextResponse {
-  const headers = extraHeaders
-    ? { ...PUBLIC_PROXY_CORS_HEADERS, ...extraHeaders }
-    : PUBLIC_PROXY_CORS_HEADERS;
-
-  if (protocol === 'anthropic') {
-    const errType =
-      status === 404
-        ? 'not_found_error'
-        : status === 429
-          ? 'rate_limit_error'
-          : status >= 500
-            ? 'api_error'
-            : 'invalid_request_error';
-    return NextResponse.json(
-      {
-        type: 'error',
-        error: {
-          type: errType,
-          message,
-          ...extra,
-        },
-      },
-      { status, headers }
-    );
-  }
-
-  return NextResponse.json(
-    {
-      error: {
-        message,
-        type: status >= 500 ? 'upstream_error' : 'invalid_request_error',
-        code,
-        ...extra,
-      },
-    },
-    { status, headers }
-  );
-}
-
-function deferWork(fn: () => void | Promise<void>) {
-  setImmediate(() => {
-    Promise.resolve()
-      .then(fn)
-      .catch(() => {
-        // telemetry failures must never impact proxy responses
-      });
-  });
-}
 
 async function sendUpstreamRequest(
   upstreamUrl: string,
@@ -156,10 +87,6 @@ async function sendUpstreamRequest(
     cleanup();
     throw err;
   }
-}
-
-function isRetryableHealthStatus(status: number): boolean {
-  return status === 401 || status === 403 || status === 429 || status >= 500 || (status >= 300 && status < 400);
 }
 
 export async function handleOpenAiPassthrough(
@@ -498,15 +425,13 @@ export async function handleOpenAiPassthrough(
         });
       });
 
-      const responseHeaders: Record<string, string> = {
-        ...PUBLIC_PROXY_CORS_HEADERS,
-        ...rateHeaders,
-        'X-FreeRouter-Provider': 'Healthy Pool Route',
-        'X-FreeRouter-Resolved-Model': sanitizeHeaderValue(effectiveModel),
-        'X-FreeRouter-Similarity': String(effectiveScore),
-        'X-FreeRouter-Latency-Ms': String(ttfbMs),
-        'X-FreeRouter-Protocol': protocol,
-      };
+      const responseHeaders = buildSuccessRoutingHeaders({
+        protocol,
+        effectiveModel,
+        effectiveScore,
+        latencyMs: ttfbMs,
+        rateHeaders,
+      });
 
       if (isStreaming && upstreamRes.body) {
         responseHeaders['Content-Type'] = 'text/event-stream; charset=utf-8';

@@ -6,6 +6,11 @@ import { AlertTriangle, RotateCcw } from 'lucide-react';
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
+  isChunkError: boolean;
+}
+
+function isChunkLoadError(error: Error): boolean {
+  return error.name === 'ChunkLoadError' || /Loading chunk .* failed/i.test(error.message || '');
 }
 
 export class ErrorBoundary extends React.Component<
@@ -14,15 +19,27 @@ export class ErrorBoundary extends React.Component<
 > {
   constructor(props: { children: React.ReactNode }) {
     super(props);
-    this.state = { hasError: false, message: '' };
+    this.state = { hasError: false, message: '', isChunkError: false };
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    const chunkError = isChunkLoadError(error);
     return {
       hasError: true,
-      message: error.message || 'An unexpected interface error occurred.',
+      isChunkError: chunkError,
+      message: chunkError
+        ? 'A newer version of the app was loaded while this tab was open. Reload to continue.'
+        : error.message || 'An unexpected interface error occurred.',
     };
   }
+
+  handleRecover = () => {
+    if (this.state.isChunkError) {
+      window.location.reload();
+      return;
+    }
+    this.setState({ hasError: false, message: '', isChunkError: false });
+  };
 
   render() {
     if (this.state.hasError) {
@@ -31,16 +48,18 @@ export class ErrorBoundary extends React.Component<
           <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-6 space-y-4">
             <div className="flex items-center gap-3 text-red-700">
               <AlertTriangle className="w-5 h-5 shrink-0" />
-              <h2 className="text-base font-semibold">Application Error</h2>
+              <h2 className="text-base font-semibold">
+                {this.state.isChunkError ? 'App Update Available' : 'Application Error'}
+              </h2>
             </div>
             <p className="text-sm text-slate-600 break-words">{this.state.message}</p>
             <button
               type="button"
-              onClick={() => this.setState({ hasError: false, message: '' })}
+              onClick={this.handleRecover}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors"
             >
               <RotateCcw className="w-4 h-4" />
-              Reload View
+              {this.state.isChunkError ? 'Reload App' : 'Reload View'}
             </button>
           </div>
         </div>

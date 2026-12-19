@@ -1,4 +1,4 @@
-export const APP_VERSION = 'v1.0.0-rc';
+export const APP_VERSION = 'v1.0.0';
 
 export interface ChangelogChangeItem {
   category: 'Added' | 'Changed' | 'Removed' | 'Fixed';
@@ -15,6 +15,32 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: 'v1.0.0',
+    date: '2026-12-19',
+    channel: 'Release',
+    title: 'FreeRouter v1.0.0 General Availability & Full Architecture Refactor',
+    summary:
+      'Promotes FreeRouter to v1.0.0 with a modularized codebase across proxy pipelines, database mappers, and UI workspaces, alongside Monaco code adapter tooling and resilient client chunk loading.',
+    changes: [
+      {
+        category: 'Changed',
+        text: 'Modularized PlaygroundView, KeyVaultView, OverviewView, and DocsView into focused subcomponents and decoupled pure client helpers.',
+      },
+      {
+        category: 'Changed',
+        text: 'Consolidated shared CORS, error formatting, retry status detection, and telemetry deferral across text and image proxy pipelines.',
+      },
+      {
+        category: 'Changed',
+        text: 'Extracted database normalization and memory-store helpers from lib/db.ts and lazy-loaded Firestore in Playground presets.',
+      },
+      {
+        category: 'Fixed',
+        text: 'Eliminated SuggestUpdateDialog ChunkLoadError and hardened ErrorBoundary recovery for stale client chunks.',
+      },
+    ],
+  },
   {
     version: 'v1.0.0-rc',
     date: '2026-12-19',
