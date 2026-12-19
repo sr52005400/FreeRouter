@@ -2,6 +2,7 @@ import {
   computeCoreSignature,
   extractNumericBillions,
   parseModelId,
+  serializeModelId,
   type ParsedModelInfo,
 } from './model-recognizer';
 
@@ -174,14 +175,14 @@ export function findMetaModelGroup(
   requestedModel: string,
   groups: MetaModelGroup[]
 ): MetaModelGroup | null {
-  const target = requestedModel.trim().toLowerCase();
+  const target = serializeModelId(requestedModel);
   if (!target) return null;
 
   for (const group of groups) {
-    if (group.id.toLowerCase() === target) {
+    if (serializeModelId(group.id) === target) {
       return group;
     }
-    if (group.mergedModels.some((m) => m.toLowerCase() === target)) {
+    if (group.mergedModels.some((m) => serializeModelId(m) === target)) {
       return group;
     }
   }

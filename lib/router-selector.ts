@@ -2,6 +2,7 @@ import { buildMetaModels, compareSmallestModelId, findMetaModelGroup } from './m
 import {
   matchModelUnified,
   searchCompatibleProviderModels,
+  serializeModelId,
   type UnifiedMatchOptions,
   type UnifiedModelMatchResult,
 } from './model-recognizer';
@@ -23,6 +24,7 @@ export interface ProviderCandidateInput {
   consecutiveFailures: number;
   rateLimitCount?: number | null;
   rateLimitUnit?: RateLimitUnit | null;
+  providerType?: 'openai' | 'code';
 }
 
 export interface RankedProviderCandidate {
@@ -41,17 +43,17 @@ export function selectProviderCandidates(
     (p) => p.status !== 'disabled' && (p.cooldownUntil === null || p.cooldownUntil <= now)
   );
 
+  const serializedModel = serializeModelId(requestedModel);
   const metaCollection = buildMetaModels(activeProviders, now);
-  const metaGroup = findMetaModelGroup(requestedModel, metaCollection.groups);
+  const metaGroup = findMetaModelGroup(serializedModel, metaCollection.groups);
   const metaMemberSet =
     metaGroup &&
     metaGroup.isMetaModel &&
     (!matchOptions?.preferredModality || metaGroup.parsed.modality === matchOptions.preferredModality)
-      ? new Set(metaGroup.mergedModels.map((m) => m.toLowerCase()))
+      ? new Set(metaGroup.mergedModels.map((m) => serializeModelId(m)))
       : null;
 
-  const excludedSet = new Set((matchOptions?.excludeModelIds ?? []).map((m) => m.trim().toLowerCase()));
-  const reqLower = requestedModel.trim().toLowerCase();
+  const excludedSet = new Set((matchOptions?.excludeModelIds ?? []).map((m) => serializeModelId(m)));
   const ranked: RankedProviderCandidate[] = [];
 
   for (const provider of activeProviders) {
@@ -60,18 +62,25 @@ export function selectProviderCandidates(
     if (metaMemberSet && metaGroup) {
       const matchingMemberModels = provider.models
         .map((m) => m.trim())
-        .filter((m) => m.length > 0 && !excludedSet.has(m.toLowerCase()) && metaMemberSet.has(m.toLowerCase()));
+        .filter((m) => {
+          const serializedCandidate = serializeModelId(m);
+          return (
+            serializedCandidate.length > 0 &&
+            !excludedSet.has(serializedCandidate) &&
+            metaMemberSet.has(serializedCandidate)
+          );
+        });
 
       if (matchingMemberModels.length > 0) {
         matchingMemberModels.sort((a, b) => {
-          const aExact = a.toLowerCase() === reqLower ? 0 : 1;
-          const bExact = b.toLowerCase() === reqLower ? 0 : 1;
+          const aExact = serializeModelId(a) === serializedModel ? 0 : 1;
+          const bExact = serializeModelId(b) === serializedModel ? 0 : 1;
           if (aExact !== bExact) return aExact - bExact;
           return compareSmallestModelId(a, b);
         });
 
         const primaryModelId = matchingMemberModels[0];
-        const fallbackRanked = searchCompatibleProviderModels(requestedModel, provider.models, {
+        const fallbackRanked = searchCompatibleProviderModels(serializedModel, provider.models, {
           ...matchOptions,
           excludeModelIds: [...(matchOptions?.excludeModelIds ?? []), primaryModelId],
         });
@@ -85,7 +94,7 @@ export function selectProviderCandidates(
         const dedupedAlts: Array<{ modelId: string; score: number }> = [];
         const seenAlts = new Set<string>();
         for (const alt of altIds) {
-          const key = alt.modelId.toLowerCase();
+          const key = serializeModelId(alt.modelId);
           if (seenAlts.has(key)) continue;
           seenAlts.add(key);
           dedupedAlts.push(alt);
@@ -97,16 +106,16 @@ export function selectProviderCandidates(
           upstreamModelId: primaryModelId,
           score: 100,
           reason:
-            primaryModelId.toLowerCase() === reqLower
+            serializeModelId(primaryModelId) === serializedModel
               ? `Meta-model exact route (${primaryModelId})`
-              : `Meta-model route (${requestedModel.trim()} → ${primaryModelId} via ${metaGroup.id})`,
+              : `Meta-model route (${serializedModel} → ${primaryModelId} via ${metaGroup.id})`,
           topAlternatives: dedupedAlts,
         };
       }
     }
 
     if (!match) {
-      match = matchModelUnified(requestedModel, provider.models, matchOptions);
+      match = matchModelUnified(serializedModel, provider.models, matchOptions);
     }
 
     if (!match.matched) {

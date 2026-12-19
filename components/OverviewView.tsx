@@ -8,6 +8,7 @@ import {
   Check,
   Copy,
   Gauge,
+  GitPullRequest,
   KeyRound,
   Layers,
   Lock,
@@ -31,6 +32,7 @@ interface OverviewViewProps {
   stats: PoolStats;
   logs: RequestLogView[];
   onNavigate: (view: ActiveView, prefillModel?: string) => void;
+  onOpenSuggestUpdate: () => void;
 }
 
 const CAPABILITY_PILLARS = [
@@ -54,11 +56,34 @@ const CAPABILITY_PILLARS = [
   },
 ] as const;
 
+const EASE_OUT = [0.16, 1, 0.3, 1] as const;
+
+const containerVariants = {
+  hidden: { opacity: 0 },
+  visible: {
+    opacity: 1,
+    transition: {
+      staggerChildren: 0.055,
+      delayChildren: 0.04,
+    },
+  },
+};
+
+const itemVariants = {
+  hidden: { opacity: 0, y: 12 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    transition: { duration: 0.32, ease: EASE_OUT },
+  },
+};
+
 export default function OverviewView({
   baseApiUrl,
   stats,
   logs,
   onNavigate,
+  onOpenSuggestUpdate,
 }: OverviewViewProps) {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [liveModels, setLiveModels] = useState<LiveApiModelEntry[]>([]);
@@ -135,19 +160,31 @@ export default function OverviewView({
     stats.totalProviders > 0 ? Math.min(1, stats.healthyProviders / stats.totalProviders) : 0;
 
   return (
-    <div className="space-y-10">
-      {/* Hero Section */}
+    <motion.div
+      variants={containerVariants}
+      initial="hidden"
+      animate="visible"
+      className="space-y-10"
+    >
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch pt-2">
         <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+          variants={itemVariants}
           className="lg:col-span-7 flex flex-col justify-center space-y-6 py-2"
         >
           <div className="space-y-3.5">
-            <p className="text-xs font-medium text-blue-700 tracking-wide">
-              Open AI Passthrough Gateway · {APP_VERSION} · Zero Client API Key Required
-            </p>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <span className="font-medium text-blue-700">Open AI Passthrough Gateway</span>
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => onNavigate('changelog')}
+                className="font-mono text-slate-700 hover:text-blue-700 transition-colors cursor-pointer"
+              >
+                {APP_VERSION}
+              </button>
+              <span aria-hidden="true">·</span>
+              <span>Zero client API key required</span>
+            </div>
             <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-tight text-slate-950 leading-[1.12] [text-wrap:balance]">
               One unified endpoint for{' '}
               <span className="text-blue-600">every compatible AI model</span>.
@@ -166,8 +203,9 @@ export default function OverviewView({
           <div className="flex flex-wrap items-center gap-3">
             <motion.button
               type="button"
-              whileHover={{ y: -1 }}
+              whileHover={{ y: -2 }}
               whileTap={{ scale: 0.98 }}
+              transition={{ duration: 0.16, ease: EASE_OUT }}
               onClick={() => onNavigate('playground')}
               className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 shadow-[0_8px_20px_-8px_rgba(37,99,235,0.55)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -176,36 +214,47 @@ export default function OverviewView({
             </motion.button>
             <motion.button
               type="button"
-              whileHover={{ y: -1 }}
+              whileHover={{ y: -2 }}
               whileTap={{ scale: 0.98 }}
+              transition={{ duration: 0.16, ease: EASE_OUT }}
               onClick={() => onNavigate('vault')}
               className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-800 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 hover:border-slate-300 shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <KeyRound className="w-4 h-4 text-slate-600" />
               Contribute API Key
             </motion.button>
+            <motion.button
+              type="button"
+              whileHover={{ y: -1 }}
+              whileTap={{ scale: 0.98 }}
+              transition={{ duration: 0.16, ease: EASE_OUT }}
+              onClick={onOpenSuggestUpdate}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-blue-700 bg-blue-50/70 border border-blue-200/80 rounded-xl hover:bg-blue-100/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <GitPullRequest className="w-4 h-4" />
+              Suggest Update
+            </motion.button>
             <button
               type="button"
               onClick={() => onNavigate('docs')}
-              className="inline-flex items-center gap-1.5 px-3 py-2.5 text-sm font-medium text-slate-600 hover:text-slate-950 transition-colors group whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-2.5 text-sm font-medium text-slate-600 hover:text-slate-950 transition-colors group whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Read API Docs
+              API Docs
               <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
             </button>
           </div>
         </motion.div>
 
-        {/* Clean Light Quickstart Card */}
         <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.3, delay: 0.06, ease: [0.16, 1, 0.3, 1] }}
+          variants={itemVariants}
+          whileHover={{ y: -2 }}
+          transition={{ duration: 0.2, ease: EASE_OUT }}
           className="lg:col-span-5 bg-white border border-slate-200/90 rounded-2xl p-6 flex flex-col justify-between space-y-5 shadow-2xs"
         >
           <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 text-xs">
               <span className="text-sm font-semibold text-slate-950">Gateway Quickstart</span>
-              <span className="text-xs font-mono text-emerald-700">Public · No Key Needed</span>
+              <span className="font-mono text-emerald-700">Public · No key needed</span>
             </div>
 
             <div className="space-y-1.5">
@@ -232,20 +281,20 @@ export default function OverviewView({
               </div>
             </div>
 
-            <div className="space-y-2 pt-1 text-xs">
-              <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+            <div className="divide-y divide-slate-100 text-xs">
+              <div className="flex items-center justify-between py-2">
                 <span className="text-slate-500">Chat &amp; Responses</span>
                 <code className="font-mono text-slate-800">/chat/completions · /responses</code>
               </div>
-              <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+              <div className="flex items-center justify-between py-2">
                 <span className="text-slate-500">Anthropic Messages</span>
                 <code className="font-mono text-slate-800">/messages</code>
               </div>
-              <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+              <div className="flex items-center justify-between py-2">
                 <span className="text-slate-500">Embeddings &amp; Images</span>
                 <code className="font-mono text-slate-800">/embeddings · /images</code>
               </div>
-              <div className="flex items-center justify-between py-1.5">
+              <div className="flex items-center justify-between py-2">
                 <span className="text-slate-500">Model Catalog</span>
                 <code className="font-mono text-slate-800">/models · /models/resolve</code>
               </div>
@@ -253,9 +302,7 @@ export default function OverviewView({
           </div>
 
           <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100 text-xs">
-            <span className="text-slate-500">
-              No global limit · Per-provider quotas &amp; adaptive backoff
-            </span>
+            <span className="text-slate-500">Per-provider quotas · Adaptive backoff</span>
             <button
               type="button"
               onClick={() => onNavigate('changelog')}
@@ -267,77 +314,109 @@ export default function OverviewView({
         </motion.div>
       </section>
 
-      {/* 4-Column Pool Metrics Strip */}
-      <section aria-label="Pool Metrics" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Healthy Providers</span>
-            <Server className="w-3.5 h-3.5 text-emerald-600" />
-          </div>
-          <p className="text-2xl font-bold font-mono tabular-nums text-slate-950">
-            <AnimatedCounter value={stats.healthyProviders} />
-            <span className="text-sm font-normal text-slate-400"> / {stats.totalProviders}</span>
-          </p>
-          <div className="space-y-1.5">
-            <div className="h-1 w-full bg-slate-100 rounded-full overflow-hidden">
-              <motion.div
-                className="h-full bg-emerald-500 origin-left rounded-full"
-                initial={{ scaleX: 0 }}
-                animate={{ scaleX: healthyRatio }}
-                transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-              />
-            </div>
-            <p className="text-xs text-slate-500 tabular-nums">
-              {stats.degradedProviders} degraded · {stats.cooldownProviders} cooldown
-            </p>
-          </div>
-        </div>
+      <motion.section
+        variants={itemVariants}
+        aria-label="Pool Metrics"
+        className="grid grid-cols-2 lg:grid-cols-4 gap-4"
+      >
+        {[
+          {
+            label: 'Healthy Providers',
+            icon: Server,
+            iconClass: 'text-emerald-600',
+            content: (
+              <p className="text-2xl font-bold font-mono tabular-nums text-slate-950">
+                <AnimatedCounter value={stats.healthyProviders} />
+                <span className="text-sm font-normal text-slate-400"> / {stats.totalProviders}</span>
+              </p>
+            ),
+            footer: (
+              <div className="space-y-1.5">
+                <div className="h-1 w-full bg-slate-100 rounded-full overflow-hidden">
+                  <motion.div
+                    className="h-full bg-emerald-500 origin-left rounded-full"
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: healthyRatio }}
+                    transition={{ duration: 0.5, ease: EASE_OUT }}
+                  />
+                </div>
+                <p className="text-xs text-slate-500 tabular-nums">
+                  {stats.degradedProviders} degraded · {stats.cooldownProviders} cooldown
+                </p>
+              </div>
+            ),
+          },
+          {
+            label: 'Available Models',
+            icon: Sparkles,
+            iconClass: 'text-blue-600',
+            content: (
+              <p className="text-2xl font-bold font-mono tabular-nums text-slate-950">
+                <AnimatedCounter value={stats.totalModels} localeFormat />
+              </p>
+            ),
+            footer: (
+              <p className="text-xs text-slate-500 tabular-nums">
+                {stats.metaModels && stats.metaModels > 0
+                  ? `${stats.metaModels} meta-models · ${stats.rawModels ?? stats.totalModels} raw`
+                  : 'Live from active providers'}
+              </p>
+            ),
+          },
+          {
+            label: 'Avg Latency',
+            icon: Gauge,
+            iconClass: 'text-indigo-600',
+            content: (
+              <p className="text-2xl font-bold font-mono tabular-nums text-slate-950">
+                <AnimatedCounter value={stats.avgLatencyMs} suffix=" ms" zeroFallback="—" />
+              </p>
+            ),
+            footer: <p className="text-xs text-slate-500">Measured upstream response time</p>,
+          },
+          {
+            label: 'Proxied Requests',
+            icon: Activity,
+            iconClass: 'text-slate-600',
+            content: (
+              <p className="text-2xl font-bold font-mono tabular-nums text-slate-950">
+                <AnimatedCounter value={stats.totalRequests} localeFormat />
+              </p>
+            ),
+            footer: <p className="text-xs text-slate-500">Automatic multi-host failover</p>,
+          },
+        ].map((metric) => {
+          const Icon = metric.icon;
+          return (
+            <motion.div
+              key={metric.label}
+              whileHover={{ y: -2 }}
+              transition={{ duration: 0.16, ease: EASE_OUT }}
+              className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs"
+            >
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>{metric.label}</span>
+                <Icon className={`w-3.5 h-3.5 ${metric.iconClass}`} />
+              </div>
+              {metric.content}
+              {metric.footer}
+            </motion.div>
+          );
+        })}
+      </motion.section>
 
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Available Models</span>
-            <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-          </div>
-          <p className="text-2xl font-bold font-mono tabular-nums text-slate-950">
-            <AnimatedCounter value={stats.totalModels} localeFormat />
-          </p>
-          <p className="text-xs text-slate-500 tabular-nums">
-            {stats.metaModels && stats.metaModels > 0
-              ? `${stats.metaModels} meta-models · ${stats.rawModels ?? stats.totalModels} raw`
-              : 'Live from active providers'}
-          </p>
-        </div>
-
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Avg Latency</span>
-            <Gauge className="w-3.5 h-3.5 text-indigo-600" />
-          </div>
-          <p className="text-2xl font-bold font-mono tabular-nums text-slate-950">
-            <AnimatedCounter value={stats.avgLatencyMs} suffix=" ms" zeroFallback="—" />
-          </p>
-          <p className="text-xs text-slate-500">Measured upstream response time</p>
-        </div>
-
-        <div className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2 shadow-2xs">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Proxied Requests</span>
-            <Activity className="w-3.5 h-3.5 text-slate-600" />
-          </div>
-          <p className="text-2xl font-bold font-mono tabular-nums text-slate-950">
-            <AnimatedCounter value={stats.totalRequests} localeFormat />
-          </p>
-          <p className="text-xs text-slate-500">Automatic multi-host failover</p>
-        </div>
-      </section>
-
-      {/* General Platform Overview Pillars */}
-      <section aria-label="Core Platform Architecture" className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <motion.section
+        variants={itemVariants}
+        aria-label="Core Platform Architecture"
+        className="grid grid-cols-1 md:grid-cols-3 gap-4"
+      >
         {CAPABILITY_PILLARS.map((pillar) => {
           const Icon = pillar.icon;
           return (
-            <div
+            <motion.div
               key={pillar.title}
+              whileHover={{ y: -2 }}
+              transition={{ duration: 0.16, ease: EASE_OUT }}
               className="bg-white border border-slate-200/90 rounded-2xl p-5 space-y-2.5 shadow-2xs"
             >
               <div className="inline-flex items-center gap-2.5 text-sm font-semibold text-slate-950">
@@ -347,13 +426,15 @@ export default function OverviewView({
                 <span>{pillar.title}</span>
               </div>
               <p className="text-xs text-slate-600 leading-relaxed">{pillar.description}</p>
-            </div>
+            </motion.div>
           );
         })}
-      </section>
+      </motion.section>
 
-      {/* Live Models & Meta-Models Directory */}
-      <section className="bg-white border border-slate-200/90 rounded-2xl p-6 space-y-5 shadow-2xs">
+      <motion.section
+        variants={itemVariants}
+        className="bg-white border border-slate-200/90 rounded-2xl p-6 space-y-5 shadow-2xs"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <h2 className="text-lg font-semibold text-slate-950">
@@ -467,8 +548,10 @@ export default function OverviewView({
         {filteredModels.length > 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
             {filteredModels.slice(0, 12).map((entry) => (
-              <div
+              <motion.div
                 key={entry.id}
+                whileHover={{ y: -2 }}
+                transition={{ duration: 0.16, ease: EASE_OUT }}
                 className="border border-slate-200/80 rounded-xl p-3.5 flex flex-col justify-between gap-2.5 hover:border-slate-300 transition-colors bg-slate-50/40"
               >
                 <div className="space-y-1">
@@ -503,7 +586,7 @@ export default function OverviewView({
                     Chat →
                   </button>
                 </div>
-              </div>
+              </motion.div>
             ))}
           </div>
         ) : (
@@ -532,11 +615,10 @@ export default function OverviewView({
             )}
           </div>
         )}
-      </section>
+      </motion.section>
 
-      {/* Recent Proxy Activity */}
       {logs.length > 0 && (
-        <section className="space-y-3">
+        <motion.section variants={itemVariants} className="space-y-3">
           <h2 className="text-lg font-semibold text-slate-950">Recent Activity</h2>
           <div className="bg-white border border-slate-200/90 rounded-2xl overflow-x-auto shadow-2xs">
             <table className="w-full text-left border-collapse">
@@ -570,8 +652,8 @@ export default function OverviewView({
               </tbody>
             </table>
           </div>
-        </section>
+        </motion.section>
       )}
-    </div>
+    </motion.div>
   );
 }

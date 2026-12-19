@@ -4,6 +4,7 @@ import {
   matchModelUnified,
   parseModelId,
   searchCompatibleProviderModels,
+  serializeModelId,
 } from './model-recognizer';
 
 test('parseModelId normalizes vendor prefixes, routing tags, dates, Ollama sizes, and compact names', () => {
@@ -168,4 +169,15 @@ test('model recognizer handles generic OpenAI-compatible API IDs without OpenRou
   assert.equal(closeMatch.matched, true);
   assert.equal(closeMatch.upstreamModelId, 'nova-14b-chat');
   assert.ok(closeMatch.score >= 90);
+});
+
+test('serializeModelId trims, lowercases, and converts spaces to hyphens before matching', () => {
+  assert.equal(serializeModelId('  GPT 4o Mini  '), 'gpt-4o-mini');
+  assert.equal(serializeModelId('Claude   3.5 Sonnet'), 'claude-3.5-sonnet');
+  assert.equal(serializeModelId('  Anthropic/Claude 3.5 Sonnet:Free '), 'anthropic/claude-3.5-sonnet:free');
+
+  const exactFromSpaced = matchModelUnified('  GPT 4o Mini  ', ['gpt-4o', 'gpt-4o-mini']);
+  assert.equal(exactFromSpaced.matched, true);
+  assert.equal(exactFromSpaced.upstreamModelId, 'gpt-4o-mini');
+  assert.equal(exactFromSpaced.score, 100);
 });

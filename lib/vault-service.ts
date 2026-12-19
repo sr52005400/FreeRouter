@@ -22,7 +22,12 @@ import {
   readResponseTextLimited,
   sanitizeUpstreamError,
 } from './security';
-import type { OwnerProviderView, RateLimitUnit, VaultPayload } from './types';
+import {
+  CODE_DEFAULT_BASE_URL,
+  CODE_NO_KEY_SENTINEL,
+  validateCodeAdapterSource,
+} from './code-adapter';
+import type { OwnerProviderView, ProviderType, RateLimitUnit, VaultPayload } from './types';
 import { assertSafeOutboundUrl, buildUpstreamEndpoint } from './url-safety';
 
 export type VaultServiceResult<T> =
@@ -31,8 +36,10 @@ export type VaultServiceResult<T> =
 
 export interface CreateVaultProviderInput {
   label: string;
-  baseUrl: string;
-  apiKey: string;
+  baseUrl?: string;
+  apiKey?: string;
+  providerType?: ProviderType;
+  adapterCode?: string;
   models?: string[];
   autoDiscover?: boolean;
   tosAccepted: boolean;
@@ -44,6 +51,7 @@ export interface UpdateVaultProviderInput {
   label?: string;
   baseUrl?: string;
   apiKey?: string;
+  adapterCode?: string;
   models?: string[];
   status?: 'healthy' | 'disabled';
   rateLimitCount?: number | null;
@@ -276,6 +284,86 @@ export async function createVaultProvider(
     };
   }
 
+  const providerType: ProviderType = input.providerType === 'code' ? 'code' : 'openai';
+  const manualModels = Array.isArray(input.models)
+    ? input.models
+        .filter((m): m is string => typeof m === 'string')
+        .map((m) => m.trim())
+        .filter((m) => m.length > 0 && m.length <= 200 && !containsControlChars(m))
+        .slice(0, 250)
+    : [];
+
+  const rateConfig = validateRateLimitInput(input.rateLimitCount, input.rateLimitUnit);
+  if (!rateConfig.ok) {
+    return { ok: false, status: 400, error: rateConfig.error };
+  }
+
+  if (providerType === 'code') {
+    const codeCheck = validateCodeAdapterSource(input.adapterCode);
+    if (!codeCheck.ok) {
+      return { ok: false, status: 400, error: codeCheck.error };
+    }
+
+    if (manualModels.length === 0) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Provide at least one supported model ID for code adapter providers.',
+      };
+    }
+
+    const rawBaseUrl = typeof input.baseUrl === 'string' ? input.baseUrl.trim() : '';
+    let resolvedBaseUrl = CODE_DEFAULT_BASE_URL;
+    if (rawBaseUrl) {
+      const urlValidation = await assertSafeOutboundUrl(rawBaseUrl);
+      if (!urlValidation.ok) {
+        return { ok: false, status: 400, error: urlValidation.error };
+      }
+      resolvedBaseUrl = urlValidation.baseUrl;
+    }
+
+    const rawKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
+    let storedApiKey = CODE_NO_KEY_SENTINEL;
+    if (rawKey.length > 0) {
+      if (rawKey.length < 6 || rawKey.length > 512 || containsControlChars(rawKey)) {
+        return {
+          ok: false,
+          status: 400,
+          error: 'API key must be between 6 and 512 valid characters (or left empty).',
+        };
+      }
+      storedApiKey = rawKey;
+    }
+
+    try {
+      const created = await createProvider({
+        ownerUid: user.uid,
+        ownerEmail: user.email,
+        label,
+        baseUrl: resolvedBaseUrl,
+        providerType: 'code',
+        apiKey: storedApiKey,
+        adapterCode: codeCheck.normalizedCode,
+        codePackages: codeCheck.packages,
+        models: manualModels,
+        initialStatus: 'healthy',
+        initialLatencyMs: 220,
+        lastError: null,
+        tosVersion: CURRENT_TOS_VERSION,
+        rateLimitCount: rateConfig.provided ? rateConfig.rateLimitCount : null,
+        rateLimitUnit: rateConfig.provided ? rateConfig.rateLimitUnit : null,
+      });
+
+      return { ok: true, status: 201, provider: created };
+    } catch {
+      return {
+        ok: false,
+        status: 503,
+        error: 'Database error while saving code adapter provider. Please try again shortly.',
+      };
+    }
+  }
+
   const rawBaseUrl = typeof input.baseUrl === 'string' ? input.baseUrl.trim() : '';
   const urlValidation = await assertSafeOutboundUrl(rawBaseUrl);
   if (!urlValidation.ok) {
@@ -289,19 +377,6 @@ export async function createVaultProvider(
       status: 400,
       error: 'API key must be between 6 and 512 valid characters.',
     };
-  }
-
-  const manualModels = Array.isArray(input.models)
-    ? input.models
-        .filter((m): m is string => typeof m === 'string')
-        .map((m) => m.trim())
-        .filter((m) => m.length > 0 && m.length <= 200 && !containsControlChars(m))
-        .slice(0, 250)
-    : [];
-
-  const rateConfig = validateRateLimitInput(input.rateLimitCount, input.rateLimitUnit);
-  if (!rateConfig.ok) {
-    return { ok: false, status: 400, error: rateConfig.error };
   }
 
   const autoDiscover = input.autoDiscover !== false;
@@ -351,6 +426,7 @@ export async function createVaultProvider(
       ownerEmail: user.email,
       label,
       baseUrl: urlValidation.baseUrl,
+      providerType: 'openai',
       apiKey,
       models: mergedModels,
       initialStatus,
@@ -426,6 +502,8 @@ export async function updateVaultProvider(
     label?: string;
     baseUrl?: string;
     apiKey?: string;
+    adapterCode?: string;
+    codePackages?: string[];
     models?: string[];
     status?: ProviderStatus;
     rateLimitCount?: number | null;
@@ -461,6 +539,15 @@ export async function updateVaultProvider(
       return { ok: false, status: 400, error: 'API key must be 6–512 valid characters.' };
     }
     patch.apiKey = trimmedKey;
+  }
+
+  if (input.adapterCode !== undefined && typeof input.adapterCode === 'string' && input.adapterCode.trim().length > 0) {
+    const codeCheck = validateCodeAdapterSource(input.adapterCode);
+    if (!codeCheck.ok) {
+      return { ok: false, status: 400, error: codeCheck.error };
+    }
+    patch.adapterCode = codeCheck.normalizedCode;
+    patch.codePackages = codeCheck.packages;
   }
 
   if (input.models !== undefined) {
@@ -615,6 +702,35 @@ export async function probeVaultProvider(
   }
 
   const startedAt = Date.now();
+  if (provider.providerType === 'code') {
+    const codeCheck = validateCodeAdapterSource(provider.adapterCode ?? '');
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    if (!codeCheck.ok) {
+      await recordProviderFailure(providerId, 400, codeCheck.error);
+      const updated = await getProviderForOwner(providerId, user.uid);
+      return {
+        ok: true,
+        status: 200,
+        probeOk: false,
+        latencyMs,
+        statusCode: 400,
+        errorMessage: codeCheck.error,
+        provider: updated,
+      };
+    }
+    await recordProviderSuccess(providerId, latencyMs);
+    const updated = await getProviderForOwner(providerId, user.uid);
+    return {
+      ok: true,
+      status: 200,
+      probeOk: true,
+      latencyMs,
+      statusCode: 200,
+      discoveredCount: provider.models.length,
+      provider: updated,
+    };
+  }
+
   const safeCheck = await assertSafeOutboundUrl(provider.baseUrl);
   if (!safeCheck.ok) {
     await recordProviderFailure(providerId, 400, safeCheck.error);

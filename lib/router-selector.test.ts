@@ -184,3 +184,37 @@ test('selectProviderCandidates routes a meta-model ID across any provider hostin
   assert.equal(ranked[1].provider.id, 'p-bare-degraded');
   assert.equal(ranked[1].match.upstreamModelId, 'llama-3.3-70b-versatile');
 });
+
+test('selectProviderCandidates serializes model IDs before exact and meta-model routing', () => {
+  const ranked = selectProviderCandidates(sampleProviders, '  GPT 4o  ', baseNow, {
+    preferredModality: 'chat',
+  });
+  assert.equal(ranked.length, 3);
+  assert.equal(ranked[0].provider.id, 'p-healthy-fast');
+  assert.equal(ranked[0].match.upstreamModelId, 'openai/gpt-4o');
+  assert.equal(ranked[0].match.score, 100);
+  assert.equal(ranked[1].provider.id, 'p-degraded');
+  assert.equal(ranked[1].match.upstreamModelId, 'gpt-4o');
+  assert.equal(ranked[1].match.score, 100);
+
+  const customProviders: ProviderCandidateInput[] = [
+    {
+      id: 'p-custom',
+      label: 'Custom Key',
+      baseUrl: 'https://api.example.com/v1',
+      models: ['my-custom-model'],
+      status: 'healthy',
+      healthScore: 100,
+      avgLatencyMs: 100,
+      lastUsedAt: baseNow - 60_000,
+      cooldownUntil: null,
+      consecutiveFailures: 0,
+    },
+  ];
+  const customRanked = selectProviderCandidates(customProviders, '  My   Custom Model  ', baseNow, {
+    preferredModality: 'chat',
+  });
+  assert.equal(customRanked.length, 1);
+  assert.equal(customRanked[0].match.upstreamModelId, 'my-custom-model');
+  assert.equal(customRanked[0].match.score, 100);
+});

@@ -1,4 +1,4 @@
-export const APP_VERSION = 'v1.0.0-beta';
+export const APP_VERSION = 'v1.0.0-rc';
 
 export interface ChangelogChangeItem {
   category: 'Added' | 'Changed' | 'Removed' | 'Fixed';
@@ -8,13 +8,65 @@ export interface ChangelogChangeItem {
 export interface ChangelogEntry {
   version: string;
   date: string;
-  channel: 'Beta' | 'Release';
+  channel: 'Beta' | 'RC' | 'Release';
   title: string;
   summary: string;
   changes: ChangelogChangeItem[];
 }
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: 'v1.0.0-rc',
+    date: '2026-12-19',
+    channel: 'RC',
+    title: 'Model ID Serialization Before Routing',
+    summary:
+      'Serializes requested model identifiers (trim, lowercase, and convert spaces to hyphens) before meta-model lookup, similarity matching, and upstream routing.',
+    changes: [
+      {
+        category: 'Added',
+        text: 'Added a shared serializeModelId helper that trims whitespace, lowercases characters, and replaces spaces with hyphens before model resolution.',
+      },
+      {
+        category: 'Changed',
+        text: 'Updated proxy passthrough, image routing, /api/v1/models/resolve, meta-model lookup, and candidate selection to serialize model IDs prior to routing.',
+      },
+      {
+        category: 'Changed',
+        text: 'Updated release version metadata and changelog entries to v1.0.0-rc.',
+      },
+    ],
+  },
+  {
+    version: 'v1.1.0-beta',
+    date: '2026-12-18',
+    channel: 'Beta',
+    title: 'Organized UI, Motion Polish & Autonomous Update Agent',
+    summary:
+      'Streamlines navigation with refined spacing and smooth animations, and adds a Suggest Update dialog backed by a Vercel AI SDK agent harness powered by FreeRouter (gpt-6.1-terra) targeting sr52005400/FreeRouter.',
+    changes: [
+      {
+        category: 'Added',
+        text: 'Added the Suggest Update dialog with real-time quality rule checks (not vague, serious, lossless) and server-verified creator bypass for barcasouhail284@gmail.com.',
+      },
+      {
+        category: 'Added',
+        text: 'Integrated a bounded Vercel AI SDK + Octokit agentic harness routed through FreeRouter (gpt-6.1-terra) that inspects sr52005400/FreeRouter, stages safe lossless edits, and opens GitHub Pull Requests using GITHUB_ACCESS_TOKEN.',
+      },
+      {
+        category: 'Changed',
+        text: 'Organized the top navigation bar and metadata layout with cleaner hierarchy, unboxed typographic separators, and single-line controls.',
+      },
+      {
+        category: 'Changed',
+        text: 'Added smooth scroll progress, staggered view reveals, spring modal transitions, and interactive hover/press micro-animations respecting reduced-motion preferences.',
+      },
+      {
+        category: 'Fixed',
+        text: 'Hardened standalone production builds with forced production NODE_ENV, copied static assets into .next/standalone, and removed unused better-sqlite3 dependencies.',
+      },
+    ],
+  },
   {
     version: 'v1.0.0-beta',
     date: '2026-12-13',

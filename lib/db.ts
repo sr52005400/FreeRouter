@@ -11,9 +11,15 @@ import {
   type ProviderStatus,
 } from './router-selector';
 import { redactSensitiveTokens, sanitizeUpstreamError } from './security';
-import type { OwnerProviderView, PoolStats, RateLimitUnit, RequestLogView } from './types';
+import type {
+  OwnerProviderView,
+  PoolStats,
+  ProviderType,
+  RateLimitUnit,
+  RequestLogView,
+} from './types';
 
-export type { OwnerProviderView, PoolStats, RateLimitUnit, RequestLogView };
+export type { OwnerProviderView, PoolStats, ProviderType, RateLimitUnit, RequestLogView };
 export type PublicProviderView = OwnerProviderView;
 
 export interface DecryptedProviderCandidate extends ProviderCandidateInput {
@@ -100,6 +106,23 @@ function normalizeRateLimitUnit(raw: string | null | undefined): RateLimitUnit |
   return null;
 }
 
+function normalizeProviderType(raw: string | null | undefined): ProviderType {
+  return raw === 'code' ? 'code' : 'openai';
+}
+
+function safeParseCodePackages(jsonStr: string | null | undefined): string[] {
+  if (!jsonStr) return [];
+  try {
+    const parsed = JSON.parse(jsonStr);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+    }
+  } catch {
+    // ignore malformed json
+  }
+  return [];
+}
+
 function toOwnerView(row: ProviderRecord): OwnerProviderView {
   const now = Date.now();
   const baseStatus = normalizeStatus(row.status);
@@ -107,11 +130,15 @@ function toOwnerView(row: ProviderRecord): OwnerProviderView {
     baseStatus === 'cooldown' && row.cooldownUntil && row.cooldownUntil <= now
       ? 'healthy'
       : baseStatus;
+  const providerType = normalizeProviderType(row.providerType);
 
   return {
     id: row.id,
     label: row.label,
     baseUrl: row.baseUrl,
+    providerType,
+    hasCode: Boolean(row.encryptedCode && row.codeIv && row.codeAuthTag),
+    codePackages: safeParseCodePackages(row.codePackagesJson),
     models: safeParseModels(row.modelsJson),
     status: effectiveStatus,
     healthScore: Number(row.healthScore.toFixed(1)),
@@ -222,9 +249,11 @@ export async function getProviderOwnerAndSecret(id: string): Promise<{
   id: string;
   ownerUid: string;
   baseUrl: string;
+  providerType: ProviderType;
   label: string;
   models: string[];
   apiKey: string;
+  adapterCode: string | null;
 } | null> {
   if (!id) return null;
 
@@ -248,13 +277,24 @@ export async function getProviderOwnerAndSecret(id: string): Promise<{
     authTag: row.authTag,
   });
 
+  const adapterCode =
+    row.encryptedCode && row.codeIv && row.codeAuthTag
+      ? decryptApiKey({
+          encryptedKey: row.encryptedCode,
+          iv: row.codeIv,
+          authTag: row.codeAuthTag,
+        })
+      : null;
+
   return {
     id: row.id,
     ownerUid: row.ownerUid,
     baseUrl: row.baseUrl,
+    providerType: normalizeProviderType(row.providerType),
     label: row.label,
     models: safeParseModels(row.modelsJson),
     apiKey,
+    adapterCode,
   };
 }
 
@@ -292,6 +332,7 @@ export async function getProviderCandidateMetadata(): Promise<ProviderCandidateI
     consecutiveFailures: row.consecutiveFailures,
     rateLimitCount: row.rateLimitCount ?? null,
     rateLimitUnit: normalizeRateLimitUnit(row.rateLimitUnit),
+    providerType: normalizeProviderType(row.providerType),
   }));
 
   globalThis.__freeRouterCandidateCache = parsed;
@@ -338,12 +379,90 @@ export async function decryptProviderKeyById(id: string): Promise<string | null>
   });
 }
 
+export async function decryptProviderCredentialsById(id: string): Promise<{
+  apiKey: string;
+  adapterCode: string | null;
+  providerType: ProviderType;
+} | null> {
+  if (!id) return null;
+
+  let row:
+    | Pick<
+        ProviderRecord,
+        | 'encryptedApiKey'
+        | 'iv'
+        | 'authTag'
+        | 'encryptedCode'
+        | 'codeIv'
+        | 'codeAuthTag'
+        | 'providerType'
+      >
+    | undefined;
+  if (isMemoryStoreEnabled()) {
+    const found = getMemoryStore().providers.get(id);
+    if (found) {
+      row = {
+        encryptedApiKey: found.encryptedApiKey,
+        iv: found.iv,
+        authTag: found.authTag,
+        encryptedCode: found.encryptedCode,
+        codeIv: found.codeIv,
+        codeAuthTag: found.codeAuthTag,
+        providerType: found.providerType,
+      };
+    }
+  } else {
+    try {
+      const [found] = await db
+        .select({
+          encryptedApiKey: providers.encryptedApiKey,
+          iv: providers.iv,
+          authTag: providers.authTag,
+          encryptedCode: providers.encryptedCode,
+          codeIv: providers.codeIv,
+          codeAuthTag: providers.codeAuthTag,
+          providerType: providers.providerType,
+        })
+        .from(providers)
+        .where(eq(providers.id, id));
+      row = found;
+    } catch (error) {
+      wrapDbError('decryptProviderCredentialsById', error);
+    }
+  }
+
+  if (!row) return null;
+
+  const apiKey = decryptApiKey({
+    encryptedKey: row.encryptedApiKey,
+    iv: row.iv,
+    authTag: row.authTag,
+  });
+  const adapterCode =
+    row.encryptedCode && row.codeIv && row.codeAuthTag
+      ? decryptApiKey({
+          encryptedKey: row.encryptedCode,
+          iv: row.codeIv,
+          authTag: row.codeAuthTag,
+        })
+      : null;
+
+  return {
+    apiKey,
+    adapterCode,
+    providerType: normalizeProviderType(row.providerType),
+  };
+}
+
 export async function createProvider(input: {
   ownerUid: string;
   ownerEmail?: string;
   label: string;
   baseUrl: string;
+  providerType?: ProviderType;
   apiKey: string;
+  adapterCode?: string | null;
+  codePackages?: string[];
   models: string[];
   initialStatus?: ProviderStatus;
   initialLatencyMs?: number;
@@ -355,6 +474,8 @@ export async function createProvider(input: {
   const now = Date.now();
   const id = crypto.randomUUID();
   const encrypted = encryptApiKey(input.apiKey);
+  const encryptedCode =
+    input.adapterCode && input.adapterCode.length > 0 ? encryptApiKey(input.adapterCode) : null;
   const tosVersion = input.tosVersion?.trim() || '';
 
   const record: ProviderRecord = {
@@ -362,9 +483,15 @@ export async function createProvider(input: {
     ownerUid: input.ownerUid,
     label: input.label,
     baseUrl: input.baseUrl,
+    providerType: input.providerType ?? 'openai',
     encryptedApiKey: encrypted.encryptedKey,
     iv: encrypted.iv,
     authTag: encrypted.authTag,
+    encryptedCode: encryptedCode ? encryptedCode.encryptedKey : null,
+    codeIv: encryptedCode ? encryptedCode.iv : null,
+    codeAuthTag: encryptedCode ? encryptedCode.authTag : null,
+    codePackagesJson:
+      input.providerType === 'code' ? JSON.stringify(input.codePackages ?? []) : null,
     modelsJson: JSON.stringify(input.models),
     allowWildcard: false,
     status: input.initialStatus ?? 'healthy',
@@ -408,6 +535,8 @@ export async function updateProvider(
     label?: string;
     baseUrl?: string;
     apiKey?: string;
+    adapterCode?: string;
+    codePackages?: string[];
     models?: string[];
     status?: ProviderStatus;
     rateLimitCount?: number | null;
@@ -443,6 +572,19 @@ export async function updateProvider(
     authTag = encrypted.authTag;
   }
 
+  let encryptedCode = existing.encryptedCode;
+  let codeIv = existing.codeIv;
+  let codeAuthTag = existing.codeAuthTag;
+  let codePackagesJson = existing.codePackagesJson;
+
+  if (patch.adapterCode && patch.adapterCode.trim().length > 0) {
+    const encCode = encryptApiKey(patch.adapterCode.trim());
+    encryptedCode = encCode.encryptedKey;
+    codeIv = encCode.iv;
+    codeAuthTag = encCode.authTag;
+    codePackagesJson = JSON.stringify(patch.codePackages ?? []);
+  }
+
   const nextStatus = patch.status ?? normalizeStatus(existing.status);
   const resetCooldown = nextStatus === 'healthy' ? null : existing.cooldownUntil;
 
@@ -452,6 +594,10 @@ export async function updateProvider(
     encryptedApiKey,
     iv,
     authTag,
+    encryptedCode,
+    codeIv,
+    codeAuthTag,
+    codePackagesJson,
     modelsJson: patch.models ? JSON.stringify(patch.models) : existing.modelsJson,
     allowWildcard: false,
     status: nextStatus,

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion, useScroll, useSpring } from 'motion/react';
 import { LogOut, Menu, UserCheck, Waypoints, X } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthContext';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -11,6 +11,7 @@ import KeyVaultView from './KeyVaultView';
 import DocsView from './DocsView';
 import ChangelogView from './ChangelogView';
 import TosView from './TosView';
+import SuggestUpdateDialog from './SuggestUpdateDialog';
 import { getVaultStateAction } from '@/app/actions/vault';
 import { APP_VERSION } from '@/lib/changelog';
 import type { ActiveView, VaultPayload } from '@/lib/types';
@@ -40,6 +41,17 @@ function FreeRouterWorkspace() {
   );
 
   const [activeView, setActiveView] = useState<ActiveView>('overview');
+  const [playgroundModel, setPlaygroundModel] = useState<string | undefined>(undefined);
+  const [vault, setVault] = useState<VaultPayload>(EMPTY_VAULT);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [suggestDialogOpen, setSuggestDialogOpen] = useState(false);
+
+  const { scrollYProgress } = useScroll();
+  const scaleX = useSpring(scrollYProgress, {
+    stiffness: 240,
+    damping: 34,
+    restDelta: 0.001,
+  });
 
   useEffect(() => {
     const syncFromHash = () => {
@@ -62,9 +74,6 @@ function FreeRouterWorkspace() {
       window.removeEventListener('hashchange', syncFromHash);
     };
   }, []);
-  const [playgroundModel, setPlaygroundModel] = useState<string | undefined>(undefined);
-  const [vault, setVault] = useState<VaultPayload>(EMPTY_VAULT);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const fetchVault = useCallback(async () => {
     try {
@@ -109,55 +118,46 @@ function FreeRouterWorkspace() {
 
   const baseApiUrl = `${originUrl}/api/v1`;
 
-  const navItems: Array<{ id: ActiveView; label: string }> = [
+  const primaryNavItems: Array<{ id: ActiveView; label: string }> = [
     { id: 'overview', label: 'Overview' },
     { id: 'playground', label: 'Playground' },
     { id: 'vault', label: 'Key Vault' },
     { id: 'docs', label: 'Docs' },
     { id: 'changelog', label: 'Changelog' },
+  ];
+
+  const mobileNavItems: Array<{ id: ActiveView; label: string }> = [
+    ...primaryNavItems,
     { id: 'tos', label: 'Terms & Trust' },
   ];
 
   return (
     <div className="relative min-h-screen flex flex-col overflow-x-clip">
-      {/* Subtle Architectural Grid & Atmospheric Light */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 -z-10 bg-hero-aura"
-      />
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 bg-hero-aura" />
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 -z-10 bg-architectural-grid"
       />
 
-      {/* Top Bar Contract: Zone 1 (Wordmark + Version) — Zone 2 (Single-line links) — Zone 3 (1 primary action) */}
       <header className="sticky top-0 z-30 bg-[#F8FAFC]/88 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
-          {/* Zone 1: Brand wordmark + version link */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => navigate('overview')}
-              className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0 cursor-pointer group"
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+          <button
+            type="button"
+            onClick={() => navigate('overview')}
+            className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0 cursor-pointer group"
+          >
+            <motion.span
+              whileHover={{ rotate: 12 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 24 }}
+              className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-slate-950 text-white shadow-xs group-hover:bg-blue-600 transition-colors"
             >
-              <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-slate-950 text-white shadow-xs group-hover:bg-blue-600 transition-colors">
-                <Waypoints className="w-4 h-4" />
-              </span>
-              <span>FreeRouter</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => navigate('changelog')}
-              aria-label={`View changelog (${APP_VERSION})`}
-              className="hidden sm:inline-flex items-center px-2 py-0.5 text-[11px] font-mono font-medium text-blue-700 bg-blue-50/90 border border-blue-200/80 rounded-md hover:bg-blue-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {APP_VERSION}
-            </button>
-          </div>
+              <Waypoints className="w-4 h-4" />
+            </motion.span>
+            <span>FreeRouter</span>
+          </button>
 
-          {/* Zone 2: Navigation links with shared-element spring underline */}
-          <nav aria-label="Primary Navigation" className="hidden lg:flex items-center gap-6">
-            {navItems.map((item) => {
+          <nav aria-label="Primary Navigation" className="hidden lg:flex items-center gap-7">
+            {primaryNavItems.map((item) => {
               const isActive = activeView === item.id;
               return (
                 <button
@@ -174,7 +174,7 @@ function FreeRouterWorkspace() {
                       layoutId="nav-active-underline"
                       transition={{ type: 'spring', stiffness: 420, damping: 32 }}
                       aria-hidden="true"
-                      className="absolute inset-x-0 -bottom-[17px] h-[2px] bg-blue-600 rounded-full"
+                      className="absolute inset-x-0 -bottom-[17px] h-[2px] bg-blue-600"
                     />
                   )}
                 </button>
@@ -182,11 +182,11 @@ function FreeRouterWorkspace() {
             })}
           </nav>
 
-          {/* Zone 3: 1 Primary Action */}
           <div className="flex items-center gap-3 shrink-0">
             {user ? (
               <motion.button
                 type="button"
+                whileHover={{ y: -1 }}
                 whileTap={{ scale: 0.97 }}
                 onClick={signOut}
                 title="Signed in with Google (click to sign out)"
@@ -221,7 +221,12 @@ function FreeRouterWorkspace() {
           </div>
         </div>
 
-        {/* Animated Mobile Drawer */}
+        <motion.div
+          aria-hidden="true"
+          style={{ scaleX }}
+          className="h-[2px] w-full bg-blue-600/80 origin-left pointer-events-none"
+        />
+
         <AnimatePresence>
           {mobileMenuOpen && (
             <motion.div
@@ -231,8 +236,8 @@ function FreeRouterWorkspace() {
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
               className="lg:hidden overflow-hidden border-t border-slate-200 bg-white/95 backdrop-blur-md"
             >
-              <div className="px-4 py-3 space-y-1.5">
-                {navItems.map((item) => (
+              <div className="px-4 py-3 space-y-1">
+                {mobileNavItems.map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -246,6 +251,16 @@ function FreeRouterWorkspace() {
                     {item.label}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setSuggestDialogOpen(true);
+                  }}
+                  className="block w-full text-left px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-50 rounded-lg transition-colors"
+                >
+                  Suggest Update
+                </button>
                 <div className="pt-2 mt-2 border-t border-slate-100">
                   {user ? (
                     <button
@@ -297,7 +312,6 @@ function FreeRouterWorkspace() {
         )}
       </AnimatePresence>
 
-      {/* Main Content */}
       <main
         className={`flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 ${
           activeView === 'playground' ? 'py-4 sm:py-5' : 'py-8 sm:py-10'
@@ -306,10 +320,10 @@ function FreeRouterWorkspace() {
         <AnimatePresence mode="wait">
           <motion.div
             key={activeView}
-            initial={{ opacity: 0, y: 8 }}
+            initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
           >
             {activeView === 'overview' && (
               <OverviewView
@@ -317,6 +331,7 @@ function FreeRouterWorkspace() {
                 stats={vault.stats}
                 logs={vault.logs}
                 onNavigate={navigate}
+                onOpenSuggestUpdate={() => setSuggestDialogOpen(true)}
               />
             )}
 
@@ -342,56 +357,76 @@ function FreeRouterWorkspace() {
 
             {activeView === 'docs' && <DocsView baseApiUrl={baseApiUrl} onNavigate={navigate} />}
 
-            {activeView === 'changelog' && <ChangelogView onNavigate={navigate} />}
+            {activeView === 'changelog' && (
+              <ChangelogView
+                onNavigate={navigate}
+                onOpenSuggestUpdate={() => setSuggestDialogOpen(true)}
+              />
+            )}
 
             {activeView === 'tos' && <TosView onNavigate={navigate} />}
           </motion.div>
         </AnimatePresence>
       </main>
 
-      {/* Minimal Footer */}
       <footer className="border-t border-slate-200/80 bg-white/80 backdrop-blur-xs">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-          <span>FreeRouter {APP_VERSION} · OpenAI-compatible passthrough proxy at /api/v1</span>
-          <div className="flex flex-wrap items-center gap-5">
+          <span>
+            FreeRouter · <span className="font-mono text-slate-700">{APP_VERSION}</span> ·
+            OpenAI-compatible passthrough proxy at /api/v1
+          </span>
+          <div className="flex flex-wrap items-center justify-center gap-5">
+            <button
+              type="button"
+              onClick={() => setSuggestDialogOpen(true)}
+              className="font-medium text-blue-700 hover:text-blue-800 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              Suggest Update
+            </button>
             <button
               type="button"
               onClick={() => navigate('docs')}
-              className="hover:text-slate-950 transition-colors cursor-pointer"
+              className="hover:text-slate-950 transition-colors whitespace-nowrap cursor-pointer"
             >
-              API Documentation
+              Docs
             </button>
             <button
               type="button"
               onClick={() => navigate('changelog')}
-              className="hover:text-slate-950 transition-colors cursor-pointer"
+              className="hover:text-slate-950 transition-colors whitespace-nowrap cursor-pointer"
             >
               Changelog
             </button>
             <button
               type="button"
               onClick={() => navigate('playground')}
-              className="hover:text-slate-950 transition-colors cursor-pointer"
+              className="hover:text-slate-950 transition-colors whitespace-nowrap cursor-pointer"
             >
               Playground
             </button>
             <button
               type="button"
               onClick={() => navigate('vault')}
-              className="hover:text-slate-950 transition-colors cursor-pointer"
+              className="hover:text-slate-950 transition-colors whitespace-nowrap cursor-pointer"
             >
               Key Vault
             </button>
             <button
               type="button"
               onClick={() => navigate('tos')}
-              className="hover:text-slate-950 transition-colors cursor-pointer"
+              className="hover:text-slate-950 transition-colors whitespace-nowrap cursor-pointer"
             >
               Terms &amp; Trust
             </button>
           </div>
         </div>
       </footer>
+
+      <SuggestUpdateDialog
+        open={suggestDialogOpen}
+        onClose={() => setSuggestDialogOpen(false)}
+        onNavigate={navigate}
+      />
     </div>
   );
 }

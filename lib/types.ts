@@ -4,10 +4,15 @@ export type ProviderStatus = 'healthy' | 'degraded' | 'cooldown' | 'disabled';
 
 export type RateLimitUnit = 'second' | 'minute' | 'day';
 
+export type ProviderType = 'openai' | 'code';
+
 export interface OwnerProviderView {
   id: string;
   label: string;
   baseUrl: string;
+  providerType?: ProviderType;
+  hasCode?: boolean;
+  codePackages?: string[];
   models: string[];
   status: ProviderStatus;
   healthScore: number;

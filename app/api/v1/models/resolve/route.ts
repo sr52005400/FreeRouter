@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getProviderCandidateMetadata } from '@/lib/db';
 import { buildMetaModels, findMetaModelGroup } from '@/lib/meta-models';
-import { parseModelId } from '@/lib/model-recognizer';
+import { parseModelId, serializeModelId } from '@/lib/model-recognizer';
 import { PUBLIC_PROXY_CORS_HEADERS, createCorsPreflightResponse } from '@/lib/proxy-handler';
 import { selectProviderCandidates } from '@/lib/router-selector';
 import {
@@ -69,7 +69,8 @@ export async function POST(req: NextRequest) {
   const metaCollection = buildMetaModels(candidates, now);
 
   const results = queries.map((query) => {
-    const parsed = parseModelId(query);
+    const serializedQuery = serializeModelId(query);
+    const parsed = parseModelId(serializedQuery);
     const preferredModality: 'chat' | 'embeddings' | 'image' =
       explicitModality ??
       (parsed.modality === 'embeddings'
@@ -77,13 +78,13 @@ export async function POST(req: NextRequest) {
         : parsed.modality === 'image'
           ? 'image'
           : 'chat');
-    const ranked = selectProviderCandidates(candidates, query, now, {
+    const ranked = selectProviderCandidates(candidates, serializedQuery, now, {
       preferredModality,
     });
-    const metaGroup = findMetaModelGroup(query, metaCollection.groups);
+    const metaGroup = findMetaModelGroup(serializedQuery, metaCollection.groups);
 
     return {
-      query,
+      query: serializedQuery,
       parsed,
       meta_model: metaGroup
         ? {

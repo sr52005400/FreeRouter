@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   AlertTriangle,
   Ban,
   CheckCircle2,
+  Code2,
   Cpu,
   Database,
   Gauge,
@@ -24,8 +25,15 @@ import {
   updateProviderAction,
 } from '@/app/actions/vault';
 import { useAuth } from './AuthContext';
+import CodeAdapterEditor, { type CodeAdapterEditorHandle } from './CodeAdapterEditor';
+import {
+  ALLOWED_CODE_PACKAGES,
+  CODE_ADAPTER_TEMPLATES,
+  CODE_DEFAULT_BASE_URL,
+  CODE_PLACEHOLDERS,
+} from '@/lib/code-adapter-meta';
 import { CURRENT_TOS_VERSION } from '@/lib/security';
-import type { OwnerProviderView, RateLimitUnit } from '@/lib/types';
+import type { OwnerProviderView, ProviderType, RateLimitUnit } from '@/lib/types';
 
 interface KeyVaultViewProps {
   providers: OwnerProviderView[];
@@ -79,15 +87,18 @@ export default function KeyVaultView({
   const { user, loading: authLoading, signingIn, authError, signInWithGoogle, getIdToken } =
     useAuth();
 
+  const [providerType, setProviderType] = useState<ProviderType>('openai');
   const [label, setLabel] = useState('');
   const [baseUrl, setBaseUrl] = useState('https://openrouter.ai/api/v1');
   const [apiKey, setApiKey] = useState('');
+  const [adapterCode, setAdapterCode] = useState(CODE_ADAPTER_TEMPLATES[0].code);
   const [manualModels, setManualModels] = useState('');
   const [autoDiscover, setAutoDiscover] = useState(true);
   const [customRateLimitEnabled, setCustomRateLimitEnabled] = useState(false);
   const [rateLimitCount, setRateLimitCount] = useState('60');
   const [rateLimitUnit, setRateLimitUnit] = useState<RateLimitUnit>('minute');
   const [tosAccepted, setTosAccepted] = useState(false);
+  const codeEditorRef = useRef<CodeAdapterEditorHandle | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -95,12 +106,22 @@ export default function KeyVaultView({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [rotateKeyValue, setRotateKeyValue] = useState('');
+  const [codeEditingId, setCodeEditingId] = useState<string | null>(null);
+  const [editCodeValue, setEditCodeValue] = useState('');
   const [rateEditingId, setRateEditingId] = useState<string | null>(null);
   const [editRateEnabled, setEditRateEnabled] = useState(false);
   const [editRateCount, setEditRateCount] = useState('60');
   const [editRateUnit, setEditRateUnit] = useState<RateLimitUnit>('minute');
 
   const myProviders = providers;
+
+  const insertPlaceholder = (token: string) => {
+    if (codeEditorRef.current) {
+      codeEditorRef.current.insertText(token);
+      return;
+    }
+    setAdapterCode((prev) => `${prev}${prev.endsWith(' ') || prev.endsWith('\n') ? '' : ' '}${token}`);
+  };
 
   const formatRateLimitSummary = (p: OwnerProviderView): string => {
     if (p.rateLimitCount === null || p.rateLimitCount === undefined) {
@@ -157,10 +178,12 @@ export default function KeyVaultView({
 
       const result = await createProviderAction(token, {
         label,
-        baseUrl,
+        providerType,
+        baseUrl: providerType === 'code' ? (baseUrl.trim() || undefined) : baseUrl,
         apiKey,
+        adapterCode: providerType === 'code' ? adapterCode : undefined,
         models: modelsList,
-        autoDiscover,
+        autoDiscover: providerType === 'code' ? false : autoDiscover,
         tosAccepted,
         rateLimitCount: resolvedRateCount,
         rateLimitUnit: resolvedRateUnit,
@@ -178,13 +201,39 @@ export default function KeyVaultView({
       setRateLimitCount('60');
       setRateLimitUnit('minute');
       setFormSuccess(
-        `Encrypted and added "${result.provider.label}" with ${result.provider.models.length} discovered models.`
+        providerType === 'code'
+          ? `Encrypted and added code adapter "${result.provider.label}" for ${result.provider.models.length} model(s).`
+          : `Encrypted and added "${result.provider.label}" with ${result.provider.models.length} discovered models.`
       );
       await onRefresh();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unable to save provider.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleSaveCode = async (id: string) => {
+    if (!editCodeValue.trim()) return;
+    const token = await getIdToken();
+    if (!token) return;
+    setFormError(null);
+    setBusyId(id);
+    try {
+      const result = await updateProviderAction(token, id, {
+        adapterCode: editCodeValue,
+        status: 'healthy',
+      });
+      if (result.ok) {
+        setCodeEditingId(null);
+        setEditCodeValue('');
+        setFormSuccess(`Updated and re-encrypted adapter code for "${result.provider.label}".`);
+        await onRefresh();
+      } else {
+        setFormError(result.error);
+      }
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -308,8 +357,12 @@ export default function KeyVaultView({
             Encrypted Key Vault
           </h1>
           <p className="text-sm text-slate-600 max-w-2xl">
-            Contribute an OpenAI-compatible API key and Base URL. Secrets are encrypted server-side
-            with AES-256-GCM before storage and never returned to any client.
+            Contribute an OpenAI-compatible API key and Base URL, or register a custom NPM-based
+            JavaScript adapter using placeholders like <code className="font-mono text-slate-800">$model</code>,{' '}
+            <code className="font-mono text-slate-800">$prompt</code>,{' '}
+            <code className="font-mono text-slate-800">$input</code>, and{' '}
+            <code className="font-mono text-slate-800">$tools</code>. All keys and adapter code are
+            encrypted server-side with AES-256-GCM.
           </p>
         </div>
 
@@ -427,43 +480,108 @@ export default function KeyVaultView({
           transition={{ duration: 0.25 }}
           className="bg-white border border-slate-200/90 rounded-2xl p-6 space-y-6 shadow-2xs"
         >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold text-slate-950">Add Provider API Key</h2>
-              <p className="text-xs text-slate-500">
-                Authenticated via Google · Keys are validated against upstream before encryption
-              </p>
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-slate-950">Add Provider</h2>
+                <p className="text-xs text-slate-500">
+                  Authenticated via Google · Choose OpenAI-compatible endpoint or NPM code adapter
+                </p>
+              </div>
+              <div
+                role="tablist"
+                aria-label="Provider type"
+                className="inline-flex items-center p-1 bg-slate-100 rounded-xl border border-slate-200/80 shrink-0"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={providerType === 'openai'}
+                  onClick={() => {
+                    setProviderType('openai');
+                    if (!baseUrl) setBaseUrl('https://openrouter.ai/api/v1');
+                    setFormError(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer ${
+                    providerType === 'openai'
+                      ? 'bg-white text-slate-950 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-950'
+                  }`}
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  OpenAI-Compatible API
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={providerType === 'code'}
+                  onClick={() => {
+                    setProviderType('code');
+                    setBaseUrl('');
+                    setFormError(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-all cursor-pointer ${
+                    providerType === 'code'
+                      ? 'bg-white text-slate-950 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-950'
+                  }`}
+                >
+                  <Code2 className="w-3.5 h-3.5" />
+                  NPM Code Adapter
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {PROVIDER_TEMPLATES.map((tpl) => {
-                const isSelected = label === tpl.label && baseUrl === tpl.baseUrl;
-                return (
+
+            {providerType === 'openai' ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {PROVIDER_TEMPLATES.map((tpl) => {
+                  const isSelected = label === tpl.label && baseUrl === tpl.baseUrl;
+                  return (
+                    <button
+                      key={tpl.label}
+                      type="button"
+                      onClick={() => {
+                        setLabel(tpl.label);
+                        setBaseUrl(tpl.baseUrl);
+                      }}
+                      className={`relative px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                        isSelected
+                          ? 'text-blue-700 bg-blue-50 border-blue-200'
+                          : 'text-slate-700 bg-slate-50 border-slate-200/80 hover:bg-slate-100'
+                      }`}
+                    >
+                      {isSelected && (
+                        <motion.span
+                          layoutId="vault-template-active"
+                          transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                          aria-hidden="true"
+                          className="absolute inset-0 rounded-lg ring-1 ring-blue-500/40 pointer-events-none"
+                        />
+                      )}
+                      {tpl.label}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-medium text-slate-500 mr-1">Templates:</span>
+                {CODE_ADAPTER_TEMPLATES.map((tpl) => (
                   <button
-                    key={tpl.label}
+                    key={tpl.id}
                     type="button"
                     onClick={() => {
-                      setLabel(tpl.label);
-                      setBaseUrl(tpl.baseUrl);
+                      setAdapterCode(tpl.code);
+                      if (!label.trim()) setLabel(`${tpl.label} Adapter`);
                     }}
-                    className={`relative px-2.5 py-1 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
-                      isSelected
-                        ? 'text-blue-700 bg-blue-50 border-blue-200'
-                        : 'text-slate-700 bg-slate-50 border-slate-200/80 hover:bg-slate-100'
-                    }`}
+                    title={tpl.description}
+                    className="px-2.5 py-1 text-xs font-medium rounded-lg border text-slate-700 bg-slate-50 border-slate-200/80 hover:bg-slate-100 transition-colors whitespace-nowrap cursor-pointer"
                   >
-                    {isSelected && (
-                      <motion.span
-                        layoutId="vault-template-active"
-                        transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                        aria-hidden="true"
-                        className="absolute inset-0 rounded-lg ring-1 ring-blue-500/40 pointer-events-none"
-                      />
-                    )}
                     {tpl.label}
                   </button>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -477,55 +595,123 @@ export default function KeyVaultView({
                 required
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
-                placeholder="e.g. Groq Primary Pool"
+                placeholder={
+                  providerType === 'code'
+                    ? 'e.g. Gemini SDK Adapter'
+                    : 'e.g. Groq Primary Pool'
+                }
                 className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500 focus:bg-white transition-all"
               />
             </div>
 
             <div className="space-y-1.5">
               <label htmlFor="provider-baseurl" className="block text-xs font-medium text-slate-700">
-                OpenAI-Compatible Base URL (HTTPS)
+                {providerType === 'code'
+                  ? 'Optional Base URL (injected as $baseUrl)'
+                  : 'OpenAI-Compatible Base URL (HTTPS)'}
               </label>
               <input
                 id="provider-baseurl"
                 type="url"
-                required
+                required={providerType === 'openai'}
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://api.openai.com/v1"
+                placeholder={
+                  providerType === 'code'
+                    ? 'Optional: https://api.example.com/v1'
+                    : 'https://api.openai.com/v1'
+                }
                 className="w-full px-3.5 py-2 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500 focus:bg-white transition-all"
               />
             </div>
 
             <div className="space-y-1.5">
               <label htmlFor="provider-apikey" className="block text-xs font-medium text-slate-700">
-                API Key (Encrypted with AES-256-GCM)
+                {providerType === 'code'
+                  ? 'API Key (optional, injected as $apiKey)'
+                  : 'API Key (Encrypted with AES-256-GCM)'}
               </label>
               <input
                 id="provider-apikey"
                 type="password"
-                required
+                required={providerType === 'openai'}
                 autoComplete="off"
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
-                placeholder="sk-..."
+                placeholder={providerType === 'code' ? 'Optional secret (sk-... / AIza...)' : 'sk-...'}
                 className="w-full px-3.5 py-2 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500 focus:bg-white transition-all"
               />
             </div>
 
             <div className="space-y-1.5">
               <label htmlFor="provider-models" className="block text-xs font-medium text-slate-700">
-                Additional Model IDs (optional, comma-separated)
+                {providerType === 'code'
+                  ? 'Supported Model IDs (required, comma-separated)'
+                  : 'Additional Model IDs (optional, comma-separated)'}
               </label>
               <input
                 id="provider-models"
                 type="text"
+                required={providerType === 'code'}
                 value={manualModels}
                 onChange={(e) => setManualModels(e.target.value)}
-                placeholder="gpt-4o, llama-3.3-70b-versatile"
+                placeholder={
+                  providerType === 'code'
+                    ? 'gemini-2.5-flash, gemini-2.5-pro'
+                    : 'gpt-4o, llama-3.3-70b-versatile'
+                }
                 className="w-full px-3.5 py-2 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500 focus:bg-white transition-all"
               />
             </div>
+
+            {providerType === 'code' && (
+              <div className="md:col-span-2 space-y-3 bg-slate-50/80 border border-slate-200/80 rounded-xl p-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <span
+                    id="provider-adapter-code-label"
+                    className="block text-xs font-semibold text-slate-900"
+                  >
+                    NPM Adapter Code (encrypted with AES-256-GCM at rest)
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-500">
+                    Allowed packages: {ALLOWED_CODE_PACKAGES.join(', ')}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-slate-500 mr-0.5">Insert placeholder:</span>
+                  {CODE_PLACEHOLDERS.map((ph) => (
+                    <button
+                      key={ph.name}
+                      type="button"
+                      onClick={() => insertPlaceholder(ph.name)}
+                      title={`${ph.description} — e.g. ${ph.example}`}
+                      className="px-2 py-0.5 text-[11px] font-mono text-blue-700 bg-white border border-blue-200/80 rounded-md hover:bg-blue-50 transition-colors cursor-pointer"
+                    >
+                      {ph.name}
+                    </button>
+                  ))}
+                </div>
+
+                <CodeAdapterEditor
+                  ref={codeEditorRef}
+                  id="provider-adapter-code"
+                  labelledBy="provider-adapter-code-label"
+                  value={adapterCode}
+                  onChange={setAdapterCode}
+                  height={280}
+                  ariaLabel="NPM adapter code editor"
+                />
+
+                <p className="text-[11px] text-slate-500 leading-relaxed">
+                  Return a plain string, OpenAI chat completion JSON, an async iterable stream, or a{' '}
+                  <code className="font-mono text-slate-700">Response</code> from{' '}
+                  <code className="font-mono text-slate-700">$fetch</code>. Code runs in a restricted
+                  sandbox with no access to <code className="font-mono text-slate-700">process</code>,
+                  filesystem, or arbitrary packages.
+                </p>
+              </div>
+            )}
 
             <div className="md:col-span-2 bg-slate-50/80 border border-slate-200/80 rounded-xl p-4 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -599,15 +785,17 @@ export default function KeyVaultView({
             <div className="md:col-span-2 space-y-4 pt-1">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex flex-col gap-2.5 text-xs text-slate-700">
-                  <label className="inline-flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={autoDiscover}
-                      onChange={(e) => setAutoDiscover(e.target.checked)}
-                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    Auto-discover models via <code className="font-mono">/models</code>
-                  </label>
+                  {providerType === 'openai' && (
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoDiscover}
+                        onChange={(e) => setAutoDiscover(e.target.checked)}
+                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      Auto-discover models via <code className="font-mono">/models</code>
+                    </label>
+                  )}
                   <div className="flex flex-wrap items-center gap-1.5">
                     <label className="inline-flex items-center gap-2 cursor-pointer">
                       <input
@@ -702,8 +890,29 @@ export default function KeyVaultView({
                         <span className="text-xs font-medium text-slate-700 capitalize">
                           {p.status}
                         </span>
+                        {p.providerType === 'code' && (
+                          <>
+                            <span className="text-xs text-slate-400">·</span>
+                            <span className="inline-flex items-center gap-1 text-xs font-mono text-indigo-700">
+                              <Code2 className="w-3 h-3" />
+                              Code Adapter
+                            </span>
+                          </>
+                        )}
                       </div>
-                      <div className="text-xs font-mono text-slate-600 truncate">{p.baseUrl}</div>
+                      <div className="text-xs font-mono text-slate-600 truncate">
+                        {p.providerType === 'code'
+                          ? `${
+                              p.codePackages && p.codePackages.length > 0
+                                ? p.codePackages.join(', ')
+                                : 'Built-in $fetch'
+                            }${
+                              p.baseUrl && p.baseUrl !== CODE_DEFAULT_BASE_URL
+                                ? ` · ${p.baseUrl}`
+                                : ''
+                            }`
+                          : p.baseUrl}
+                      </div>
                       <div className="flex flex-wrap items-center gap-3 text-xs text-slate-500 font-mono tabular-nums">
                         <span className="inline-flex items-center gap-1.5">
                           <span className="w-12 h-1.5 bg-slate-100 rounded-full overflow-hidden">
@@ -829,6 +1038,42 @@ export default function KeyVaultView({
                               Cancel
                             </button>
                           </motion.div>
+                        ) : codeEditingId === p.id ? (
+                          <motion.div
+                            key="editing-code"
+                            initial={{ opacity: 0, x: 6 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            exit={{ opacity: 0, x: -6 }}
+                            transition={{ duration: 0.16 }}
+                            className="flex flex-col gap-2 w-full sm:w-[440px]"
+                          >
+                            <CodeAdapterEditor
+                              value={editCodeValue}
+                              onChange={setEditCodeValue}
+                              height={220}
+                              ariaLabel={`Updated adapter code for ${p.label}`}
+                            />
+                            <div className="flex items-center gap-2 justify-end">
+                              <button
+                                type="button"
+                                onClick={() => handleSaveCode(p.id)}
+                                disabled={busyId === p.id || !editCodeValue.trim()}
+                                className="px-3 py-1.5 text-xs font-medium text-white bg-slate-950 rounded-lg hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                              >
+                                Save Code
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCodeEditingId(null);
+                                  setEditCodeValue('');
+                                }}
+                                className="px-2.5 py-1.5 text-xs text-slate-600 hover:text-slate-950 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </motion.div>
                         ) : (
                           <motion.div
                             key="actions"
@@ -848,10 +1093,27 @@ export default function KeyVaultView({
                               <Activity className="w-3.5 h-3.5" />
                               Probe
                             </button>
+                            {p.providerType === 'code' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingId(null);
+                                  setRateEditingId(null);
+                                  setCodeEditingId(p.id);
+                                  setEditCodeValue('');
+                                }}
+                                aria-label={`Update code for ${p.label}`}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                              >
+                                <Code2 className="w-3.5 h-3.5" />
+                                Update Code
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
                                 setEditingId(null);
+                                setCodeEditingId(null);
                                 setRateEditingId(p.id);
                                 setEditRateEnabled(p.rateLimitCount !== null);
                                 setEditRateCount(
@@ -869,6 +1131,7 @@ export default function KeyVaultView({
                               type="button"
                               onClick={() => {
                                 setRateEditingId(null);
+                                setCodeEditingId(null);
                                 setEditingId(p.id);
                                 setRotateKeyValue('');
                               }}

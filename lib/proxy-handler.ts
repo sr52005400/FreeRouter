@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  decryptProviderKeyById,
+  decryptProviderCredentialsById,
   getProviderCandidateMetadata,
   recordProviderFailure,
   recordProviderSuccess,
   recordRequestLog,
 } from './db';
-import { matchModelUnified, parseModelId } from './model-recognizer';
+import {
+  CODE_DEFAULT_BASE_URL,
+  executeCodeAdapterToResponse,
+} from './code-adapter';
+import { matchModelUnified, parseModelId, serializeModelId } from './model-recognizer';
 import {
   adaptUpstreamPayload,
   isModelNotFoundError,
@@ -187,10 +191,11 @@ export async function handleOpenAiPassthrough(
   }
   const body = bodyRead.data;
 
-  const requestedModel = typeof body.model === 'string' ? body.model.trim() : '';
-  if (!requestedModel || requestedModel.length > 200 || containsControlChars(requestedModel)) {
+  const rawRequestedModel = typeof body.model === 'string' ? body.model.trim() : '';
+  if (!rawRequestedModel || rawRequestedModel.length > 200 || containsControlChars(rawRequestedModel)) {
     return replyError(400, 'Missing or invalid "model" string in request body.', 'missing_model');
   }
+  const requestedModel = serializeModelId(rawRequestedModel);
 
   const preferredModality: 'chat' | 'embeddings' =
     protocol === 'embeddings' ? 'embeddings' : 'chat';
@@ -269,16 +274,24 @@ export async function handleOpenAiPassthrough(
 
     upstreamAttempts += 1;
     const startedAt = Date.now();
+    const isCodeProvider = candidate.provider.providerType === 'code';
     let apiKey: string | null = null;
+    let adapterCode: string | null = null;
 
-    const urlSafety = await assertSafeOutboundUrl(candidate.provider.baseUrl);
-    if (!urlSafety.ok) {
-      deferWork(() => recordProviderFailure(candidate.provider.id, 400, urlSafety.error));
-      continue;
+    let safeBaseUrl = candidate.provider.baseUrl;
+    if (!isCodeProvider || (safeBaseUrl && safeBaseUrl !== CODE_DEFAULT_BASE_URL)) {
+      const urlSafety = await assertSafeOutboundUrl(safeBaseUrl);
+      if (!urlSafety.ok) {
+        deferWork(() => recordProviderFailure(candidate.provider.id, 400, urlSafety.error));
+        continue;
+      }
+      safeBaseUrl = urlSafety.baseUrl;
     }
 
     try {
-      apiKey = await decryptProviderKeyById(candidate.provider.id);
+      const creds = await decryptProviderCredentialsById(candidate.provider.id);
+      apiKey = creds?.apiKey ?? null;
+      adapterCode = creds?.adapterCode ?? null;
     } catch {
       deferWork(() => recordProviderFailure(candidate.provider.id, 500, 'Server decryption key mismatch'));
       continue;
@@ -288,7 +301,14 @@ export async function handleOpenAiPassthrough(
       continue;
     }
 
-    const upstreamUrl = buildUpstreamEndpoint(urlSafety.baseUrl, upstreamEndpointPath);
+    if (isCodeProvider && !adapterCode) {
+      deferWork(() => recordProviderFailure(candidate.provider.id, 500, 'Missing code adapter source'));
+      continue;
+    }
+
+    const upstreamUrl = isCodeProvider
+      ? ''
+      : buildUpstreamEndpoint(safeBaseUrl, upstreamEndpointPath);
     let effectiveModel = candidate.match.upstreamModelId;
     let effectiveScore = candidate.match.score;
     let upstreamPayload = adaptUpstreamPayload(
@@ -299,18 +319,33 @@ export async function handleOpenAiPassthrough(
     let activeCleanup: (() => void) | null = null;
 
     try {
-      let attempt = await sendUpstreamRequest(
-        upstreamUrl,
-        apiKey,
-        upstreamPayload,
-        connectTimeoutMs,
-        req.signal
-      );
+      let attempt: { response: Response; cleanupAbort: () => void };
+      if (isCodeProvider && adapterCode) {
+        const codeRes = await executeCodeAdapterToResponse({
+          code: adapterCode,
+          apiKey,
+          baseUrl: safeBaseUrl,
+          model: effectiveModel,
+          body: upstreamPayload,
+          endpointPath: upstreamEndpointPath,
+          isStreaming,
+          clientSignal: req.signal,
+        });
+        attempt = { response: codeRes, cleanupAbort: () => {} };
+      } else {
+        attempt = await sendUpstreamRequest(
+          upstreamUrl,
+          apiKey,
+          upstreamPayload,
+          connectTimeoutMs,
+          req.signal
+        );
+      }
       let upstreamRes = attempt.response;
       activeCleanup = attempt.cleanupAbort;
 
       // If upstream returned non-retryable 4xx, try model fallback or parameter repair
-      if (!upstreamRes.ok && !isRetryableHealthStatus(upstreamRes.status)) {
+      if (!isCodeProvider && !upstreamRes.ok && !isRetryableHealthStatus(upstreamRes.status)) {
         const errRead1 = await readResponseTextLimited(upstreamRes, MAX_UPSTREAM_ERROR_BYTES);
         let errContent = errRead1.ok ? errRead1.text : `Upstream returned HTTP ${upstreamRes.status}.`;
         activeCleanup();

@@ -412,6 +412,10 @@ const FLAVOR_TOKENS = new Set([
 
 const GENERIC_PATH_PREFIXES = new Set(['models', 'model', 'v1', 'v1beta', 'openai', 'deployments']);
 
+export function serializeModelId(rawModelId: string): string {
+  return rawModelId.trim().toLowerCase().replace(/\s+/g, '-');
+}
+
 function normalizeModelSlug(input: string): {
   vendorPrefix: string | null;
   routingTags: string[];
@@ -419,7 +423,7 @@ function normalizeModelSlug(input: string): {
   versionStamp: string | null;
   slug: string;
 } {
-  let working = input.trim().toLowerCase();
+  let working = serializeModelId(input);
 
   // Strip Hugging Face namespace wrappers (hf:org/model or hf.co/org/model)
   if (working.startsWith('hf:')) {
@@ -868,12 +872,13 @@ export function parseModelId(rawModelId: string): ParsedModelInfo {
 
 function parseModelIdUncached(rawModelId: string): ParsedModelInfo {
   const trimmed = rawModelId.trim();
-  const { vendorPrefix, routingTags, quantization, versionStamp, slug } = normalizeModelSlug(trimmed);
+  const serialized = serializeModelId(rawModelId);
+  const { vendorPrefix, routingTags, quantization, versionStamp, slug } = normalizeModelSlug(serialized);
   const modality = inferModality(slug);
   const tier = inferTier(slug);
 
   // 1. Exact canonical or pre-indexed normalized alias lookup in O(1)
-  const exactIndexed = CATALOG_INDEX.exactMap.get(trimmed.toLowerCase());
+  const exactIndexed = CATALOG_INDEX.exactMap.get(serialized);
   if (exactIndexed) {
     const { entry } = exactIndexed;
     return {
@@ -968,7 +973,7 @@ function parseModelIdUncached(rawModelId: string): ParsedModelInfo {
 
   // 3. Heuristic fallback for arbitrary / unseen / custom model IDs (avoid forcing fake vendor/ prefixes)
   const vendor = inferVendorFromSlug(slug, vendorPrefix);
-  const effectiveSlug = slug || trimmed.toLowerCase();
+  const effectiveSlug = slug || serialized;
   const canonicalId = vendorPrefix
     ? `${vendorPrefix}/${effectiveSlug}`
     : vendor !== 'Custom'
@@ -1009,8 +1014,8 @@ function scoreCandidateUnified(
   const candTrimmed = candidateId.trim();
   const reqTrimmed = parsedReq.trimmed;
 
-  // 1. Direct string equality (100%)
-  if (candTrimmed.toLowerCase() === reqTrimmed.toLowerCase()) {
+  // 1. Direct string equality after serialization (100%)
+  if (serializeModelId(candTrimmed) === serializeModelId(reqTrimmed)) {
     return {
       score: 100,
       reason: `Exact model ID match (${candTrimmed})`,
@@ -1200,8 +1205,9 @@ export function searchCompatibleProviderModels(
   providerModels: string[],
   options?: UnifiedMatchOptions
 ): Array<{ upstreamModelId: string; score: number; reason: string }> {
-  const excluded = new Set((options?.excludeModelIds ?? []).map((m) => m.trim().toLowerCase()));
-  const parsedReq = parseModelId(requestedModel);
+  const excluded = new Set((options?.excludeModelIds ?? []).map((m) => serializeModelId(m)));
+  const serializedReq = serializeModelId(requestedModel);
+  const parsedReq = parseModelId(serializedReq);
   const targetModality: 'chat' | 'embeddings' | 'image' =
     options?.preferredModality ??
     (parsedReq.modality === 'embeddings'
@@ -1214,7 +1220,7 @@ export function searchCompatibleProviderModels(
 
   for (const candidate of providerModels) {
     const trimmed = candidate.trim();
-    if (!trimmed || excluded.has(trimmed.toLowerCase())) {
+    if (!trimmed || excluded.has(serializeModelId(trimmed))) {
       continue;
     }
 
@@ -1237,22 +1243,22 @@ export function matchModelUnified(
   providerModels: string[],
   options?: UnifiedMatchOptions
 ): UnifiedModelMatchResult {
-  const reqTrimmed = requestedModel.trim();
-  if (!reqTrimmed || providerModels.length === 0) {
+  const reqSerialized = serializeModelId(requestedModel);
+  if (!reqSerialized || providerModels.length === 0) {
     return {
       matched: false,
-      upstreamModelId: reqTrimmed,
+      upstreamModelId: reqSerialized,
       score: 0,
       reason: 'Provider has no available models to search',
       topAlternatives: [],
     };
   }
 
-  const ranked = searchCompatibleProviderModels(reqTrimmed, providerModels, options);
+  const ranked = searchCompatibleProviderModels(reqSerialized, providerModels, options);
   if (ranked.length === 0) {
     return {
       matched: false,
-      upstreamModelId: reqTrimmed,
+      upstreamModelId: reqSerialized,
       score: 0,
       reason: 'No compatible model found on provider',
       topAlternatives: [],

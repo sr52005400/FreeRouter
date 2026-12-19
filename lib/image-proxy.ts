@@ -6,7 +6,7 @@ import {
   recordProviderSuccess,
   recordRequestLog,
 } from './db';
-import { matchModelUnified, parseModelId } from './model-recognizer';
+import { matchModelUnified, parseModelId, serializeModelId } from './model-recognizer';
 import {
   adaptUpstreamPayload,
   isModelNotFoundError,
@@ -327,6 +327,7 @@ export async function handleImagePassthrough(
   if (!requestedModel || requestedModel.length > 200 || containsControlChars(requestedModel)) {
     return replyError(400, 'Missing or invalid "model" string in request.', 'missing_model');
   }
+  requestedModel = serializeModelId(requestedModel);
 
   let candidates: Awaited<ReturnType<typeof getProviderCandidateMetadata>>;
   try {
