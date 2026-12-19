@@ -14,14 +14,15 @@ interface FirebaseAppletConfigFile {
   messagingSenderId?: string;
 }
 
+let cachedPublicConfig: FirebaseAppletConfigFile | null = null;
+
 export async function GET() {
   try {
-    const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
-    const raw = await fs.readFile(configPath, 'utf8');
-    const parsed = JSON.parse(raw) as FirebaseAppletConfigFile;
-
-    return NextResponse.json(
-      {
+    if (!cachedPublicConfig) {
+      const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
+      const raw = await fs.readFile(configPath, 'utf8');
+      const parsed = JSON.parse(raw) as FirebaseAppletConfigFile;
+      cachedPublicConfig = {
         projectId: parsed.projectId,
         appId: parsed.appId,
         apiKey: parsed.apiKey,
@@ -29,14 +30,15 @@ export async function GET() {
         firestoreDatabaseId: parsed.firestoreDatabaseId,
         storageBucket: parsed.storageBucket || '',
         messagingSenderId: parsed.messagingSenderId || '',
+      };
+    }
+
+    return NextResponse.json(cachedPublicConfig, {
+      headers: {
+        'Cache-Control': 'public, max-age=300, stale-while-revalidate=600',
+        'X-Content-Type-Options': 'nosniff',
       },
-      {
-        headers: {
-          'Cache-Control': 'private, no-store, max-age=0',
-          'X-Content-Type-Options': 'nosniff',
-        },
-      }
-    );
+    });
   } catch {
     return NextResponse.json(
       { error: 'Firebase client configuration unavailable.' },

@@ -1,20 +1,42 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { AnimatePresence, MotionConfig, motion, useScroll, useSpring } from 'motion/react';
 import { LogOut, Menu, UserCheck, Waypoints, X } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthContext';
 import { ErrorBoundary } from './ErrorBoundary';
 import OverviewView from './OverviewView';
-import PlaygroundView from './PlaygroundView';
-import KeyVaultView from './KeyVaultView';
-import DocsView from './DocsView';
-import ChangelogView from './ChangelogView';
-import TosView from './TosView';
-import SuggestUpdateDialog from './SuggestUpdateDialog';
 import { getVaultStateAction } from '@/app/actions/vault';
 import { APP_VERSION } from '@/lib/changelog';
 import type { ActiveView, VaultPayload } from '@/lib/types';
+
+function ViewLoadingFallback() {
+  return (
+    <div className="bg-white border border-slate-200/80 rounded-2xl p-8 text-sm text-slate-500 animate-pulse">
+      Loading view...
+    </div>
+  );
+}
+
+const PlaygroundView = dynamic(() => import('./PlaygroundView'), {
+  loading: ViewLoadingFallback,
+});
+const KeyVaultView = dynamic(() => import('./KeyVaultView'), {
+  loading: ViewLoadingFallback,
+});
+const DocsView = dynamic(() => import('./DocsView'), {
+  loading: ViewLoadingFallback,
+});
+const ChangelogView = dynamic(() => import('./ChangelogView'), {
+  loading: ViewLoadingFallback,
+});
+const TosView = dynamic(() => import('./TosView'), {
+  loading: ViewLoadingFallback,
+});
+const SuggestUpdateDialog = dynamic(() => import('./SuggestUpdateDialog'), {
+  ssr: false,
+});
 
 const EMPTY_VAULT: VaultPayload = {
   providers: [],
@@ -32,7 +54,7 @@ const EMPTY_VAULT: VaultPayload = {
 };
 
 function FreeRouterWorkspace() {
-  const { user, signingIn, authError, clearAuthError, signInWithGoogle, signOut, getIdToken } =
+  const { user, loading: authLoading, signingIn, authError, clearAuthError, signInWithGoogle, signOut, getIdToken } =
     useAuth();
   const originUrl = React.useSyncExternalStore(
     () => () => {},
@@ -45,6 +67,7 @@ function FreeRouterWorkspace() {
   const [vault, setVault] = useState<VaultPayload>(EMPTY_VAULT);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [suggestDialogOpen, setSuggestDialogOpen] = useState(false);
+  const loadedUidRef = useRef<string | null | undefined>(undefined);
 
   const { scrollYProgress } = useScroll();
   const scaleX = useSpring(scrollYProgress, {
@@ -86,6 +109,15 @@ function FreeRouterWorkspace() {
   }, [getIdToken]);
 
   useEffect(() => {
+    const currentKey = user?.uid ?? null;
+    if (loadedUidRef.current === currentKey && !authLoading) {
+      return;
+    }
+    if (loadedUidRef.current === null && currentKey === null) {
+      return;
+    }
+    loadedUidRef.current = currentKey;
+
     let active = true;
     const load = async () => {
       try {
@@ -102,7 +134,7 @@ function FreeRouterWorkspace() {
     return () => {
       active = false;
     };
-  }, [user, getIdToken]);
+  }, [user, authLoading, getIdToken]);
 
   const navigate = useCallback((view: ActiveView, prefillModel?: string) => {
     setActiveView(view);
@@ -422,11 +454,13 @@ function FreeRouterWorkspace() {
         </div>
       </footer>
 
-      <SuggestUpdateDialog
-        open={suggestDialogOpen}
-        onClose={() => setSuggestDialogOpen(false)}
-        onNavigate={navigate}
-      />
+      {suggestDialogOpen && (
+        <SuggestUpdateDialog
+          open={suggestDialogOpen}
+          onClose={() => setSuggestDialogOpen(false)}
+          onNavigate={navigate}
+        />
+      )}
     </div>
   );
 }

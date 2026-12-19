@@ -34,7 +34,7 @@ import {
 } from 'firebase/firestore';
 import { useAuth } from './AuthContext';
 import PlaygroundMarkdown from './PlaygroundMarkdown';
-import { getFirebaseClient, handleFirestoreError, OperationType } from '@/lib/firebase-client';
+import { getFirestoreDb, handleFirestoreError, OperationType } from '@/lib/firebase-client';
 import type { LiveApiModelEntry } from '@/lib/models-list';
 import { createSseStreamParser } from '@/lib/sse-parser';
 import type { ActiveView, PublicProviderView, ResolveModelResponse } from '@/lib/types';
@@ -292,8 +292,8 @@ export default function PlaygroundView({
     let unsub: (() => void) | undefined;
     const presetsPath = `users/${user.uid}/presets`;
 
-    void getFirebaseClient()
-      .then(({ db }) => {
+    void getFirestoreDb()
+      .then((db) => {
         if (!active) return;
         const q = query(collection(db, presetsPath), where('userId', '==', user.uid));
         unsub = onSnapshot(
@@ -712,7 +712,7 @@ export default function PlaygroundView({
 
     setSavingPreset(true);
     try {
-      const { db } = await getFirebaseClient();
+      const db = await getFirestoreDb();
       await setDoc(doc(db, 'users', user.uid, 'presets', id), {
         id,
         userId: user.uid,
@@ -739,7 +739,7 @@ export default function PlaygroundView({
     if (!user) return;
     const docPath = `users/${user.uid}/presets/${id}`;
     try {
-      const { db } = await getFirebaseClient();
+      const db = await getFirestoreDb();
       await deleteDoc(doc(db, 'users', user.uid, 'presets', id));
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, docPath);

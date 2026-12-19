@@ -2,7 +2,7 @@
 
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import type { Firestore } from 'firebase/firestore';
 
 export interface FirebaseClientConfig {
   projectId: string;
@@ -16,14 +16,16 @@ export interface FirebaseClientConfig {
 
 export interface FirebaseSingleton {
   app: ReturnType<typeof initializeApp>;
-  db: ReturnType<typeof getFirestore>;
   auth: ReturnType<typeof getAuth>;
   googleProvider: GoogleAuthProvider;
+  firestoreDatabaseId: string;
 }
 
 const globalForFirebase = globalThis as typeof globalThis & {
   __freerouterFirebase?: FirebaseSingleton;
   __freerouterFirebasePromise?: Promise<FirebaseSingleton>;
+  __freerouterFirestore?: Firestore;
+  __freerouterFirestorePromise?: Promise<Firestore>;
 };
 
 async function initFirebaseSingleton(): Promise<FirebaseSingleton> {
@@ -33,7 +35,7 @@ async function initFirebaseSingleton(): Promise<FirebaseSingleton> {
 
   const res = await fetch('/api/firebase-config', {
     method: 'GET',
-    cache: 'no-store',
+    cache: 'default',
   });
   if (!res.ok) {
     throw new Error('Failed to load Firebase configuration.');
@@ -51,12 +53,16 @@ async function initFirebaseSingleton(): Promise<FirebaseSingleton> {
         appId: cfg.appId,
       });
 
-  const db = getFirestore(app, cfg.firestoreDatabaseId);
   const auth = getAuth(app);
   const googleProvider = new GoogleAuthProvider();
   googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-  const singleton = { app, db, auth, googleProvider };
+  const singleton: FirebaseSingleton = {
+    app,
+    auth,
+    googleProvider,
+    firestoreDatabaseId: cfg.firestoreDatabaseId,
+  };
   globalForFirebase.__freerouterFirebase = singleton;
   return singleton;
 }
@@ -72,6 +78,27 @@ export async function getFirebaseClient(): Promise<FirebaseSingleton> {
     });
   }
   return globalForFirebase.__freerouterFirebasePromise;
+}
+
+export async function getFirestoreDb(): Promise<Firestore> {
+  if (globalForFirebase.__freerouterFirestore) {
+    return globalForFirebase.__freerouterFirestore;
+  }
+  if (!globalForFirebase.__freerouterFirestorePromise) {
+    globalForFirebase.__freerouterFirestorePromise = (async () => {
+      const [{ app, firestoreDatabaseId }, { getFirestore }] = await Promise.all([
+        getFirebaseClient(),
+        import('firebase/firestore'),
+      ]);
+      const db = getFirestore(app, firestoreDatabaseId);
+      globalForFirebase.__freerouterFirestore = db;
+      return db;
+    })().catch((err) => {
+      globalForFirebase.__freerouterFirestorePromise = undefined;
+      throw err;
+    });
+  }
+  return globalForFirebase.__freerouterFirestorePromise;
 }
 
 export enum OperationType {
@@ -132,7 +159,10 @@ export async function testFirestoreConnection(): Promise<void> {
   if (connectionChecked) return;
   connectionChecked = true;
   try {
-    const { db } = await getFirebaseClient();
+    const [db, { doc, getDocFromServer }] = await Promise.all([
+      getFirestoreDb(),
+      import('firebase/firestore'),
+    ]);
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {

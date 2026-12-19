@@ -7,12 +7,11 @@ import {
   signOut as firebaseSignOut,
   type User,
 } from 'firebase/auth';
-import { doc, getDocFromServer, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import {
   getFirebaseClient,
+  getFirestoreDb,
   handleFirestoreError,
   OperationType,
-  testFirestoreConnection,
 } from '@/lib/firebase-client';
 
 interface AuthContextValue {
@@ -66,7 +65,8 @@ function syncUserProfileDocument(user: User): Promise<void> {
     const photoURL = user.photoURL ? user.photoURL.slice(0, 512) : undefined;
 
     try {
-      const { db } = await getFirebaseClient();
+      const [db, { doc, getDocFromServer, serverTimestamp, setDoc, updateDoc }] =
+        await Promise.all([getFirestoreDb(), import('firebase/firestore')]);
       const ref = doc(db, 'users', user.uid);
       const snap = await getDocFromServer(ref);
       if (!snap.exists()) {
@@ -113,7 +113,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void getFirebaseClient()
       .then(({ auth }) => {
         if (!active) return;
-        void testFirestoreConnection();
         unsubscribe = onAuthStateChanged(auth, (nextUser) => {
           setUser(nextUser);
           setLoading(false);

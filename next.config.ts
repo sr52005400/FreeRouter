@@ -35,7 +35,12 @@ export default function createNextConfig(phase: string): NextConfig {
     ],
   },
     output: 'standalone',
+    compress: true,
+    poweredByHeader: false,
     transpilePackages: ['motion'],
+    experimental: {
+      optimizePackageImports: ['lucide-react', 'motion'],
+    },
     async headers() {
       return [
         {
