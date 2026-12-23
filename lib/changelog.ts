@@ -29,7 +29,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       },
       {
         category: 'Added',
-        text: 'Added a Gemini Web Search adapter generator (POST /api/providers/generate-adapter) and replaced the default Key Vault code editor with a simple provider description input while keeping Monaco inside an optional advanced toggle.',
+        text: 'Added a Gemini (gemini-3.5-flash-lite) adapter generator (POST /api/providers/generate-adapter) equipped with DuckDuckGo search and headless Playwright crawling tools, replacing the default Key Vault code editor with a simple provider description input while keeping Monaco inside an optional advanced toggle.',
       },
       {
         category: 'Added',

@@ -301,13 +301,14 @@ export default function AddProviderForm({
                   Which API provider is this?
                 </label>
                 <p className="text-[11px] text-slate-500">
-                  No coding required — Gemini searches the web for the provider&apos;s official SDK
-                  and builds the adapter automatically using any needed NPM modules.
+                  No coding required — Gemini (gemini-3.5-flash-lite) searches DuckDuckGo and crawls
+                  docs with Playwright to build the adapter automatically using any needed NPM
+                  modules.
                 </p>
               </div>
               <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-700 shrink-0">
                 <Globe className="w-3.5 h-3.5" />
-                Web Search · All NPM packages
+                DuckDuckGo · Playwright · All NPM
               </span>
             </div>
 

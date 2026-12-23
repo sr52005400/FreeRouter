@@ -2,8 +2,10 @@ import { GoogleGenAI } from '@google/genai';
 import { CODE_PLACEHOLDERS } from './code-adapter-meta';
 import { validateCodeAdapterSource } from './code-adapter';
 import { containsControlChars } from './security';
+import { crawlUrlWithPlaywright, duckDuckGoSearch } from './web-tools';
 
-export const ADAPTER_GENERATOR_MODEL_ID = 'gemini-4-hydrogen';
+export const ADAPTER_GENERATOR_MODEL_ID = 'gemini-3.5-flash-lite';
+const MAX_TOOL_TURNS = 6;
 
 export interface GroundedSource {
   url: string;
@@ -36,9 +38,54 @@ interface RawGeneratedPayload {
   summary?: unknown;
 }
 
+const GENERATOR_TOOLS = [
+  {
+    type: 'function' as const,
+    name: 'duckduckgo_search',
+    description:
+      'Search the web with DuckDuckGo to find an AI provider’s official Node.js/JavaScript NPM SDK, API documentation, authentication headers, endpoints, and current model IDs.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Concise search query (e.g. "anthropic sdk npm messages api").',
+        },
+        max_results: {
+          type: 'number',
+          description: 'Maximum results to return (1 to 10, default 6).',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    type: 'function' as const,
+    name: 'crawl_page',
+    description:
+      'Crawl and render a web page using headless Playwright Chromium to extract readable text, title, and links. Works on official docs, npmjs.com package pages, and https://registry.npmjs.org JSON endpoints.',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: {
+          type: 'string',
+          description: 'Full HTTP/HTTPS URL to crawl.',
+        },
+        max_chars: {
+          type: 'number',
+          description: 'Maximum text characters to return (500 to 24000, default 12000).',
+        },
+      },
+      required: ['url'],
+    },
+  },
+];
+
 const SYSTEM_INSTRUCTION = [
   'You are an expert JavaScript SDK integration engineer for FreeRouter.',
-  'Use Google Search to verify the requested AI API provider’s official Node.js/JavaScript NPM SDK package name, imports, request format, authentication header, base URL, and current model IDs.',
+  'You have two tools: `duckduckgo_search` (DuckDuckGo web search) and `crawl_page` (headless Playwright crawler).',
+  'Use `duckduckgo_search` and `crawl_page` to verify the requested AI API provider’s official Node.js/JavaScript NPM SDK package name, imports, request format, authentication header, base URL, and current model IDs.',
+  'Tip: if DuckDuckGo returns a bot challenge or sparse results, use `crawl_page` directly on the official docs URL, `https://www.npmjs.com/package/<pkg>`, or `https://registry.npmjs.org/-/v1/search?text=<provider>+sdk&size=5`.',
   'Generate a concise, production-ready JavaScript adapter snippet that uses any needed NPM package(s) via standard single-line ES imports (e.g., `import Anthropic from "@anthropic-ai/sdk";`) OR `$fetch` if the API is cleaner over REST.',
   'All valid NPM registry packages are available (do NOT restrict yourself to a small subset).',
   'Always use FreeRouter placeholders instead of hardcoding credentials or user prompts:',
@@ -49,7 +96,7 @@ const SYSTEM_INSTRUCTION = [
   '- Never access `process`, `global`, `globalThis`, `eval`, `new Function`, `__proto__`, `constructor`, `prototype`, `child_process`, or `node:*` built-ins.',
   '- Prefer passing `$apiKey` for authentication, `$baseUrl` when optional custom endpoints apply, `$model` for the model ID, `$prompt` for message arrays or `$input` for single-prompt calls, `$system` for system instructions, `$tools`/`$toolChoice` when supported, `$temperature`/`$maxTokens`/`$topP`/`$responseFormat`/`$stop` conditionally when defined, and `$stream` when streaming is supported.',
   '- Return either a plain string, an OpenAI chat completion JSON object, an async iterable yielding text chunks/objects, or a standard `Response` returned by `$fetch(...)`.',
-  'Respond ONLY with a valid JSON object matching this exact structure (no extra prose):',
+  'When finished researching, respond ONLY with a valid JSON object matching this exact structure (no extra prose):',
   '{',
   '  "summary": "1-sentence summary of the generated adapter and NPM package used.",',
   '  "baseUrl": "Default HTTPS API base URL if applicable, or empty string.",',
@@ -58,10 +105,20 @@ const SYSTEM_INSTRUCTION = [
   '}',
 ].join('\n');
 
-function extractAllOutputText(interaction: {
+type InteractionStep = {
+  type: string;
+  id?: string;
+  name?: string;
+  arguments?: Record<string, unknown>;
+  content?: Array<{ type: string; text?: string }>;
+};
+
+type InteractionResult = {
   output_text?: string;
-  steps?: Array<{ type: string; content?: Array<{ type: string; text?: string }> }>;
-}): string {
+  steps?: InteractionStep[];
+};
+
+function extractAllOutputText(interaction: InteractionResult): string {
   if (typeof interaction.output_text === 'string' && interaction.output_text.trim()) {
     return interaction.output_text.trim();
   }
@@ -76,37 +133,6 @@ function extractAllOutputText(interaction: {
     }
   }
   return combined.trim();
-}
-
-function extractGroundedSources(interaction: {
-  steps?: Array<{
-    type: string;
-    content?: Array<{
-      type: string;
-      annotations?: Array<{ type: string; url?: string; title?: string }>;
-    }>;
-  }>;
-}): GroundedSource[] {
-  const seen = new Set<string>();
-  const sources: GroundedSource[] = [];
-  for (const step of interaction.steps ?? []) {
-    if (step.type !== 'model_output' || !Array.isArray(step.content)) continue;
-    for (const block of step.content) {
-      if (block.type !== 'text' || !Array.isArray(block.annotations)) continue;
-      for (const ann of block.annotations) {
-        if (ann.type === 'url_citation' && typeof ann.url === 'string' && /^https?:\/\//i.test(ann.url)) {
-          if (!seen.has(ann.url)) {
-            seen.add(ann.url);
-            sources.push({
-              url: ann.url,
-              title: typeof ann.title === 'string' && ann.title.trim() ? ann.title.trim() : undefined,
-            });
-          }
-        }
-      }
-    }
-  }
-  return sources.slice(0, 8);
 }
 
 function parseGeneratedJson(rawText: string): RawGeneratedPayload | null {
@@ -157,6 +183,45 @@ function sanitizeBaseUrl(raw: unknown): string {
     return '';
   }
   return clean;
+}
+
+function recordSource(sources: GroundedSource[], seen: Set<string>, url: string, title?: string) {
+  if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) return;
+  seen.add(url);
+  sources.push({
+    url,
+    title: title && title.trim() ? title.trim().slice(0, 120) : undefined,
+  });
+}
+
+async function runToolCall(
+  call: { name?: string; arguments?: Record<string, unknown> },
+  sources: GroundedSource[],
+  seenUrls: Set<string>
+): Promise<unknown> {
+  const args = call.arguments && typeof call.arguments === 'object' ? call.arguments : {};
+
+  if (call.name === 'duckduckgo_search') {
+    const query = typeof args.query === 'string' ? args.query : '';
+    const maxResults = typeof args.max_results === 'number' ? args.max_results : 6;
+    const res = await duckDuckGoSearch(query, maxResults);
+    for (const item of res.results) {
+      recordSource(sources, seenUrls, item.url, item.title);
+    }
+    return res;
+  }
+
+  if (call.name === 'crawl_page') {
+    const url = typeof args.url === 'string' ? args.url : '';
+    const maxChars = typeof args.max_chars === 'number' ? args.max_chars : 12_000;
+    const res = await crawlUrlWithPlaywright(url, { maxChars });
+    if (res.ok && res.url) {
+      recordSource(sources, seenUrls, res.url, res.title);
+    }
+    return res;
+  }
+
+  return { ok: false, error: `Unknown tool: ${call.name ?? 'unnamed'}` };
 }
 
 export async function generateProviderAdapterWithGemini(params: {
@@ -210,26 +275,80 @@ export async function generateProviderAdapterWithGemini(params: {
     extraContext.push(`Target Model IDs: ${params.models.slice(0, 12).join(', ')}`);
   }
 
-  const requestAdapter = async (promptText: string) => {
-    const interaction = await ai.interactions.create({
+  const sources: GroundedSource[] = [];
+  const seenUrls = new Set<string>();
+
+  const runToolLoop = async (initialPrompt: string): Promise<string> => {
+    const history: unknown[] = [
+      {
+        type: 'user_input',
+        content: [{ type: 'text', text: initialPrompt }],
+      },
+    ];
+
+    let lastText = '';
+    for (let turn = 0; turn < MAX_TOOL_TURNS; turn++) {
+      const interaction = (await ai.interactions.create({
+        model: ADAPTER_GENERATOR_MODEL_ID,
+        system_instruction: SYSTEM_INSTRUCTION,
+        input: history as Parameters<typeof ai.interactions.create>[0]['input'],
+        tools: GENERATOR_TOOLS,
+        store: false,
+      })) as unknown as InteractionResult;
+
+      const steps = Array.isArray(interaction.steps) ? interaction.steps : [];
+      history.push(...steps);
+
+      const functionCalls = steps.filter(
+        (step): step is InteractionStep & { id: string; name: string } =>
+          step.type === 'function_call' && typeof step.id === 'string' && typeof step.name === 'string'
+      );
+
+      if (functionCalls.length === 0) {
+        lastText = extractAllOutputText(interaction);
+        return lastText;
+      }
+
+      const resultSteps = await Promise.all(
+        functionCalls.map(async (call) => {
+          const output = await runToolCall(call, sources, seenUrls);
+          return {
+            type: 'function_result' as const,
+            call_id: call.id,
+            name: call.name,
+            result: JSON.stringify(output),
+          };
+        })
+      );
+
+      history.push(...resultSteps);
+    }
+
+    // Final synthesis turn without tools so the model always returns structured JSON
+    history.push({
+      type: 'user_input',
+      content: [
+        {
+          type: 'text',
+          text: 'Stop searching and output ONLY the final JSON object { "summary", "baseUrl", "suggestedModels", "code" } using what you have learned.',
+        },
+      ],
+    });
+    const finalInteraction = (await ai.interactions.create({
       model: ADAPTER_GENERATOR_MODEL_ID,
       system_instruction: SYSTEM_INSTRUCTION,
-      input: promptText,
-      tools: [{ type: 'google_search' }],
+      input: history as Parameters<typeof ai.interactions.create>[0]['input'],
       store: false,
-    });
-    return {
-      text: extractAllOutputText(interaction as Parameters<typeof extractAllOutputText>[0]),
-      sources: extractGroundedSources(interaction as Parameters<typeof extractGroundedSources>[0]),
-    };
+    })) as unknown as InteractionResult;
+    return extractAllOutputText(finalInteraction);
   };
 
   try {
-    let first = await requestAdapter(
-      `${extraContext.join('\n')}\n\nSearch for this provider's latest official JavaScript/Node.js NPM SDK and API specification, then generate the FreeRouter JS adapter JSON.`
+    const firstText = await runToolLoop(
+      `${extraContext.join('\n')}\n\nUse duckduckgo_search (and crawl_page if needed) to verify this provider's official JavaScript/Node.js NPM SDK and API specification, then output the FreeRouter JS adapter JSON.`
     );
 
-    let parsed = parseGeneratedJson(first.text);
+    let parsed = parseGeneratedJson(firstText);
     if (!parsed || typeof parsed.code !== 'string') {
       return {
         ok: false,
@@ -239,12 +358,13 @@ export async function generateProviderAdapterWithGemini(params: {
     }
 
     let validation = validateCodeAdapterSource(parsed.code);
-    let combinedSources = [...first.sources];
 
     // One repair attempt if the generated snippet tripped a syntax or sandbox rule
     if (!validation.ok) {
-      const repair = await requestAdapter(
-        [
+      const repairInteraction = (await ai.interactions.create({
+        model: ADAPTER_GENERATOR_MODEL_ID,
+        system_instruction: SYSTEM_INSTRUCTION,
+        input: [
           ...extraContext,
           '',
           `The previous generated adapter failed validation with this error: ${validation.error}`,
@@ -255,19 +375,12 @@ export async function generateProviderAdapterWithGemini(params: {
           '```',
           '',
           'Fix the error while preserving the exact provider integration and placeholders, and respond ONLY with the JSON object.',
-        ].join('\n')
-      );
-      const seenUrls = new Set(combinedSources.map((s) => s.url));
-      for (const s of repair.sources) {
-        if (!seenUrls.has(s.url)) {
-          seenUrls.add(s.url);
-          combinedSources.push(s);
-        }
-      }
-      const repairedParsed = parseGeneratedJson(repair.text);
+        ].join('\n'),
+        store: false,
+      })) as unknown as InteractionResult;
+      const repairedParsed = parseGeneratedJson(extractAllOutputText(repairInteraction));
       if (repairedParsed && typeof repairedParsed.code === 'string') {
         parsed = repairedParsed;
-        first = repair;
         validation = validateCodeAdapterSource(parsed.code);
       }
     }
@@ -294,7 +407,7 @@ export async function generateProviderAdapterWithGemini(params: {
       suggestedModels: sanitizeSuggestedModels(parsed.suggestedModels),
       baseUrl: sanitizeBaseUrl(parsed.baseUrl),
       summary,
-      sources: combinedSources.slice(0, 8),
+      sources: sources.slice(0, 8),
       model: ADAPTER_GENERATOR_MODEL_ID,
     };
   } catch (err) {

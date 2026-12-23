@@ -452,8 +452,8 @@ export default function KeyVaultView({
           </h1>
           <p className="text-sm text-slate-600 max-w-2xl">
             Contribute an OpenAI-compatible API key and Base URL, or simply tell us which API
-            provider you use and Gemini searches the web to generate a JavaScript adapter using any
-            needed NPM packages and placeholders like{' '}
+            provider you use and Gemini uses DuckDuckGo search and Playwright crawling to generate a
+            JavaScript adapter using any needed NPM packages and placeholders like{' '}
             <code className="font-mono text-slate-800">$model</code>,{' '}
             <code className="font-mono text-slate-800">$prompt</code>,{' '}
             <code className="font-mono text-slate-800">$input</code>, and{' '}

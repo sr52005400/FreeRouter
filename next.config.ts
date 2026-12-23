@@ -16,6 +16,7 @@ export default function createNextConfig(phase: string): NextConfig {
       'ai',
       '@octokit/rest',
       'zod',
+      'playwright-core',
     ],
     eslint: {
       ignoreDuringBuilds: true,
