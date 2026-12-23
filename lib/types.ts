@@ -72,7 +72,6 @@ export interface ResolveModelResponse {
     quantization: string | null;
     versionStamp: string | null;
     normalizedSlug: string;
-    canonicalId: string;
     displayName: string;
     vendor: string;
     family: string;

@@ -3,7 +3,7 @@ export type ModelModality = 'chat' | 'embeddings' | 'audio' | 'image' | 'moderat
 export type ModelTier = 'mini' | 'balanced' | 'flagship';
 
 export interface CatalogModelEntry {
-  canonicalId: string;
+  slug: string;
   displayName: string;
   vendor: string;
   family: string;
@@ -21,7 +21,6 @@ export interface ParsedModelInfo {
   quantization: string | null;
   versionStamp: string | null;
   normalizedSlug: string;
-  canonicalId: string;
   displayName: string;
   vendor: string;
   family: string;
@@ -49,7 +48,7 @@ export interface UnifiedMatchOptions {
 
 export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
   {
-    canonicalId: 'openai/gpt-4o',
+    slug: 'gpt-4o',
     displayName: 'GPT-4o',
     vendor: 'OpenAI',
     family: 'GPT-4o',
@@ -58,7 +57,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['gpt-4o', 'gpt4o', 'chatgpt-4o-latest', 'gpt-4o-2024-11-20', 'gpt-4o-2024-08-06', 'gpt-4o-2024-05-13'],
   },
   {
-    canonicalId: 'openai/gpt-4o-mini',
+    slug: 'gpt-4o-mini',
     displayName: 'GPT-4o Mini',
     vendor: 'OpenAI',
     family: 'GPT-4o',
@@ -67,7 +66,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['gpt-4o-mini', 'gpt4o-mini', 'gpt-4o-mini-2024-07-18'],
   },
   {
-    canonicalId: 'openai/gpt-4.1',
+    slug: 'gpt-4.1',
     displayName: 'GPT-4.1',
     vendor: 'OpenAI',
     family: 'GPT-4.1',
@@ -76,7 +75,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['gpt-4.1', 'gpt-4-1', 'gpt-4.1-2025-04-14'],
   },
   {
-    canonicalId: 'openai/gpt-4.1-mini',
+    slug: 'gpt-4.1-mini',
     displayName: 'GPT-4.1 Mini',
     vendor: 'OpenAI',
     family: 'GPT-4.1',
@@ -85,7 +84,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['gpt-4.1-mini', 'gpt-4-1-mini'],
   },
   {
-    canonicalId: 'openai/o3-mini',
+    slug: 'o3-mini',
     displayName: 'OpenAI o3-mini',
     vendor: 'OpenAI',
     family: 'OpenAI o-series',
@@ -94,7 +93,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['o3-mini', 'o3-mini-high', 'o3-mini-2025-01-31'],
   },
   {
-    canonicalId: 'openai/o4-mini',
+    slug: 'o4-mini',
     displayName: 'OpenAI o4-mini',
     vendor: 'OpenAI',
     family: 'OpenAI o-series',
@@ -103,7 +102,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['o4-mini', 'o4-mini-2025-04-16'],
   },
   {
-    canonicalId: 'openai/text-embedding-3-small',
+    slug: 'text-embedding-3-small',
     displayName: 'Text Embedding 3 Small',
     vendor: 'OpenAI',
     family: 'Embeddings',
@@ -112,7 +111,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['text-embedding-3-small', 'text-embedding-ada-002', 'text-embedding-3-large'],
   },
   {
-    canonicalId: 'openai/gpt-image-1',
+    slug: 'gpt-image-1',
     displayName: 'GPT Image 1',
     vendor: 'OpenAI',
     family: 'GPT Image',
@@ -121,7 +120,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['gpt-image-1', 'gpt-image-1-mini', 'chatgpt-image-latest'],
   },
   {
-    canonicalId: 'openai/dall-e-3',
+    slug: 'dall-e-3',
     displayName: 'DALL-E 3',
     vendor: 'OpenAI',
     family: 'DALL-E',
@@ -130,7 +129,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['dall-e-3', 'dalle-3'],
   },
   {
-    canonicalId: 'openai/dall-e-2',
+    slug: 'dall-e-2',
     displayName: 'DALL-E 2',
     vendor: 'OpenAI',
     family: 'DALL-E',
@@ -139,7 +138,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['dall-e-2', 'dalle-2'],
   },
   {
-    canonicalId: 'google/imagen-3',
+    slug: 'imagen-3',
     displayName: 'Imagen 3',
     vendor: 'Google',
     family: 'Imagen',
@@ -155,7 +154,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     ],
   },
   {
-    canonicalId: 'black-forest-labs/flux-1.1-pro',
+    slug: 'flux-1.1-pro',
     displayName: 'FLUX 1.1 Pro',
     vendor: 'Black Forest Labs',
     family: 'FLUX',
@@ -164,7 +163,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['flux-1.1-pro', 'flux-pro', 'flux-schnell', 'flux-dev', 'flux-kontext-pro', 'flux.1-schnell'],
   },
   {
-    canonicalId: 'anthropic/claude-3.7-sonnet',
+    slug: 'claude-3.7-sonnet',
     displayName: 'Claude 3.7 Sonnet',
     vendor: 'Anthropic',
     family: 'Claude 3.7',
@@ -173,7 +172,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['claude-3.7-sonnet', 'claude-3-7-sonnet', 'claude-3-7-sonnet-20250219', 'claude-3-7-sonnet-latest'],
   },
   {
-    canonicalId: 'anthropic/claude-3.5-sonnet',
+    slug: 'claude-3.5-sonnet',
     displayName: 'Claude 3.5 Sonnet',
     vendor: 'Anthropic',
     family: 'Claude 3.5',
@@ -189,7 +188,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     ],
   },
   {
-    canonicalId: 'anthropic/claude-3.5-haiku',
+    slug: 'claude-3.5-haiku',
     displayName: 'Claude 3.5 Haiku',
     vendor: 'Anthropic',
     family: 'Claude 3.5',
@@ -198,7 +197,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['claude-3.5-haiku', 'claude-3-5-haiku', 'claude-3-5-haiku-20241022', 'claude-3-5-haiku-latest'],
   },
   {
-    canonicalId: 'anthropic/claude-sonnet-4',
+    slug: 'claude-sonnet-4',
     displayName: 'Claude Sonnet 4',
     vendor: 'Anthropic',
     family: 'Claude 4',
@@ -207,7 +206,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['claude-sonnet-4', 'claude-4-sonnet', 'claude-sonnet-4-20250514'],
   },
   {
-    canonicalId: 'google/gemini-2.5-pro',
+    slug: 'gemini-2.5-pro',
     displayName: 'Gemini 2.5 Pro',
     vendor: 'Google',
     family: 'Gemini 2.5',
@@ -216,7 +215,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['gemini-2.5-pro', 'gemini-2.5-pro-preview', 'gemini-2.5-pro-exp-03-25', 'gemini25pro'],
   },
   {
-    canonicalId: 'google/gemini-2.5-flash',
+    slug: 'gemini-2.5-flash',
     displayName: 'Gemini 2.5 Flash',
     vendor: 'Google',
     family: 'Gemini 2.5',
@@ -225,7 +224,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['gemini-2.5-flash', 'gemini-2.5-flash-preview', 'gemini-2.5-flash-preview-04-17', 'gemini25flash'],
   },
   {
-    canonicalId: 'google/gemini-2.0-flash',
+    slug: 'gemini-2.0-flash',
     displayName: 'Gemini 2.0 Flash',
     vendor: 'Google',
     family: 'Gemini 2.0',
@@ -234,7 +233,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['gemini-2.0-flash', 'gemini-2.0-flash-001', 'gemini-2.0-flash-lite'],
   },
   {
-    canonicalId: 'meta-llama/llama-3.3-70b-instruct',
+    slug: 'llama-3.3-70b-instruct',
     displayName: 'Llama 3.3 70B Instruct',
     vendor: 'Meta',
     family: 'Llama 3.3',
@@ -251,7 +250,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     ],
   },
   {
-    canonicalId: 'meta-llama/llama-3.1-8b-instruct',
+    slug: 'llama-3.1-8b-instruct',
     displayName: 'Llama 3.1 8B Instruct',
     vendor: 'Meta',
     family: 'Llama 3.1',
@@ -261,7 +260,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['llama-3.1-8b-instruct', 'llama-3.1-8b-instant', 'llama-3.1-8b', 'llama3.1-8b', 'llama-v3p1-8b-instruct'],
   },
   {
-    canonicalId: 'meta-llama/llama-3.1-70b-instruct',
+    slug: 'llama-3.1-70b-instruct',
     displayName: 'Llama 3.1 70B Instruct',
     vendor: 'Meta',
     family: 'Llama 3.1',
@@ -271,7 +270,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['llama-3.1-70b-instruct', 'llama-3.1-70b', 'llama3.1-70b', 'llama-v3p1-70b-instruct'],
   },
   {
-    canonicalId: 'meta-llama/llama-4-scout-17b-16e-instruct',
+    slug: 'llama-4-scout-17b-16e-instruct',
     displayName: 'Llama 4 Scout 17B',
     vendor: 'Meta',
     family: 'Llama 4',
@@ -281,7 +280,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['llama-4-scout', 'llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-scout'],
   },
   {
-    canonicalId: 'deepseek/deepseek-r1',
+    slug: 'deepseek-r1',
     displayName: 'DeepSeek R1',
     vendor: 'DeepSeek',
     family: 'DeepSeek R1',
@@ -291,7 +290,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['deepseek-r1', 'deepseek-reasoner', 'deepseek-r1-0528', 'deepseek-ai/deepseek-r1'],
   },
   {
-    canonicalId: 'deepseek/deepseek-chat',
+    slug: 'deepseek-chat',
     displayName: 'DeepSeek V3',
     vendor: 'DeepSeek',
     family: 'DeepSeek V3',
@@ -301,7 +300,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['deepseek-chat', 'deepseek-v3', 'deepseek-v3-0324', 'deepseek-ai/deepseek-v3'],
   },
   {
-    canonicalId: 'qwen/qwen-2.5-72b-instruct',
+    slug: 'qwen-2.5-72b-instruct',
     displayName: 'Qwen 2.5 72B Instruct',
     vendor: 'Qwen',
     family: 'Qwen 2.5',
@@ -311,7 +310,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['qwen-2.5-72b-instruct', 'qwen2.5-72b-instruct', 'qwen/qwen2.5-72b-instruct', 'qwen-2.5-72b'],
   },
   {
-    canonicalId: 'qwen/qwen-2.5-coder-32b-instruct',
+    slug: 'qwen-2.5-coder-32b-instruct',
     displayName: 'Qwen 2.5 Coder 32B',
     vendor: 'Qwen',
     family: 'Qwen 2.5',
@@ -321,7 +320,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['qwen-2.5-coder-32b-instruct', 'qwen2.5-coder-32b-instruct', 'qwen-2.5-coder-32b'],
   },
   {
-    canonicalId: 'mistralai/mistral-large',
+    slug: 'mistral-large',
     displayName: 'Mistral Large',
     vendor: 'Mistral',
     family: 'Mistral Large',
@@ -331,7 +330,7 @@ export const KNOWN_MODELS_CATALOG: CatalogModelEntry[] = [
     aliases: ['mistral-large', 'mistral-large-latest', 'mistral-large-2411', 'mistral-large-2407'],
   },
   {
-    canonicalId: 'x-ai/grok-3',
+    slug: 'grok-3',
     displayName: 'Grok 3',
     vendor: 'xAI',
     family: 'Grok 3',
@@ -813,16 +812,14 @@ interface IndexedCatalogEntry {
 }
 
 const CATALOG_INDEX: {
-  exactMap: Map<string, IndexedCatalogEntry>;
   aliasSlugMap: Map<string, IndexedCatalogEntry>;
   items: IndexedCatalogEntry[];
 } = (() => {
-  const exactMap = new Map<string, IndexedCatalogEntry>();
   const aliasSlugMap = new Map<string, IndexedCatalogEntry>();
   const items: IndexedCatalogEntry[] = [];
 
   for (const entry of KNOWN_MODELS_CATALOG) {
-    const entrySlug = entry.canonicalId.split('/').pop() ?? entry.canonicalId;
+    const entrySlug = entry.slug;
     const indexed: IndexedCatalogEntry = {
       entry,
       entrySlug,
@@ -835,7 +832,6 @@ const CATALOG_INDEX: {
       tier: inferTier(entrySlug),
     };
     items.push(indexed);
-    exactMap.set(entry.canonicalId.toLowerCase(), indexed);
     if (!aliasSlugMap.has(entrySlug)) {
       aliasSlugMap.set(entrySlug, indexed);
     }
@@ -847,7 +843,7 @@ const CATALOG_INDEX: {
     }
   }
 
-  return { exactMap, aliasSlugMap, items };
+  return { aliasSlugMap, items };
 })();
 
 const PARSE_MODEL_CACHE = new Map<string, ParsedModelInfo>();
@@ -877,32 +873,7 @@ function parseModelIdUncached(rawModelId: string): ParsedModelInfo {
   const modality = inferModality(slug);
   const tier = inferTier(slug);
 
-  // 1. Exact canonical or pre-indexed normalized alias lookup in O(1)
-  const exactIndexed = CATALOG_INDEX.exactMap.get(serialized);
-  if (exactIndexed) {
-    const { entry } = exactIndexed;
-    return {
-      raw: rawModelId,
-      trimmed,
-      vendorPrefix,
-      routingTags,
-      quantization,
-      versionStamp,
-      normalizedSlug: slug,
-      canonicalId: entry.canonicalId,
-      displayName: entry.displayName,
-      vendor: entry.vendor,
-      family: entry.family,
-      modality: exactIndexed.modality,
-      tier: exactIndexed.tier,
-      contextWindow: entry.contextWindow,
-      parameterScale: entry.parameterScale ?? null,
-      capabilities: entry.capabilities,
-      confidence: 1.0,
-      matchReason: 'Exact canonical model ID match',
-    };
-  }
-
+  // 1. Pre-indexed normalized slug / alias metadata lookup in O(1)
   const aliasIndexed = CATALOG_INDEX.aliasSlugMap.get(slug);
   if (aliasIndexed) {
     const { entry } = aliasIndexed;
@@ -914,7 +885,6 @@ function parseModelIdUncached(rawModelId: string): ParsedModelInfo {
       quantization,
       versionStamp,
       normalizedSlug: slug,
-      canonicalId: entry.canonicalId,
       displayName: entry.displayName,
       vendor: entry.vendor,
       family: entry.family,
@@ -924,7 +894,7 @@ function parseModelIdUncached(rawModelId: string): ParsedModelInfo {
       parameterScale: entry.parameterScale ?? null,
       capabilities: entry.capabilities,
       confidence: 0.96,
-      matchReason: 'Normalized alias & tag resolution',
+      matchReason: 'Normalized slug & tag metadata match',
     };
   }
 
@@ -957,12 +927,11 @@ function parseModelIdUncached(rawModelId: string): ParsedModelInfo {
       quantization,
       versionStamp,
       normalizedSlug: slug,
-      canonicalId: entry.canonicalId,
       displayName: entry.displayName,
       vendor: entry.vendor,
       family: entry.family,
       modality: bestIndexed.modality,
-      tier: inferTier(entry.canonicalId),
+      tier: inferTier(entry.slug),
       contextWindow: entry.contextWindow,
       parameterScale: entry.parameterScale ?? inferParameterScale(slug),
       capabilities: entry.capabilities,
@@ -971,14 +940,8 @@ function parseModelIdUncached(rawModelId: string): ParsedModelInfo {
     };
   }
 
-  // 3. Heuristic fallback for arbitrary / unseen / custom model IDs (avoid forcing fake vendor/ prefixes)
+  // 3. Heuristic fallback for arbitrary / unseen / custom model IDs
   const vendor = inferVendorFromSlug(slug, vendorPrefix);
-  const effectiveSlug = slug || serialized;
-  const canonicalId = vendorPrefix
-    ? `${vendorPrefix}/${effectiveSlug}`
-    : vendor !== 'Custom'
-      ? `${vendor.toLowerCase().replace(/\s+/g, '-')}/${effectiveSlug}`
-      : effectiveSlug;
   const displayName = (slug || trimmed)
     .split('-')
     .map((part) => (part.length <= 3 ? part.toUpperCase() : part.charAt(0).toUpperCase() + part.slice(1)))
@@ -992,7 +955,6 @@ function parseModelIdUncached(rawModelId: string): ParsedModelInfo {
     quantization,
     versionStamp,
     normalizedSlug: slug,
-    canonicalId,
     displayName,
     vendor,
     family: displayName.split(' ').slice(0, 2).join(' '),
@@ -1029,15 +991,7 @@ function scoreCandidateUnified(
     return { score: -1, reason: 'Incompatible modality' };
   }
 
-  // 2. Canonical model equivalence (95%) — bridges `provider/model` and bare `model` formats
-  if (parsedCand.canonicalId === parsedReq.canonicalId) {
-    return {
-      score: 95,
-      reason: `Canonical equivalence (${parsedReq.canonicalId} → ${candTrimmed})`,
-    };
-  }
-
-  // 3. Normalized slug equality (93%) — handles provider prefixes, routing tags, and timestamps seamlessly
+  // 2. Normalized bare slug equality (93%) — matches bare and prefixed IDs without a canonical vendor/model resolver
   if (parsedCand.normalizedSlug.length > 0 && parsedCand.normalizedSlug === parsedReq.normalizedSlug) {
     return {
       score: 93,
@@ -1045,7 +999,7 @@ function scoreCandidateUnified(
     };
   }
 
-  // 3b. Flavor-neutral core signature match (91%) — e.g. my-org/nova-7b-instruct vs nova-7b-chat
+  // 3. Flavor-neutral core signature match (91%) — e.g. my-org/nova-7b-instruct vs nova-7b-chat
   const reqCore = computeCoreSignature(parsedReq.normalizedSlug);
   const candCore = computeCoreSignature(parsedCand.normalizedSlug);
   if (
@@ -1064,19 +1018,9 @@ function scoreCandidateUnified(
   let score = 14;
   const reasons: string[] = [];
 
-  // Lexical token overlap (against normalized slug, core signature, and canonical slug)
-  const reqTokens = Array.from(
-    new Set([
-      ...tokenizeModel(parsedReq.normalizedSlug),
-      ...tokenizeModel(parsedReq.canonicalId.split('/').pop() ?? ''),
-    ])
-  );
-  const candTokens = Array.from(
-    new Set([
-      ...tokenizeModel(parsedCand.normalizedSlug),
-      ...tokenizeModel(parsedCand.canonicalId.split('/').pop() ?? ''),
-    ])
-  );
+  // Lexical token overlap against normalized bare slugs
+  const reqTokens = Array.from(new Set(tokenizeModel(parsedReq.normalizedSlug)));
+  const candTokens = Array.from(new Set(tokenizeModel(parsedCand.normalizedSlug)));
 
   if (reqTokens.length > 0 && candTokens.length > 0) {
     const overlap = reqTokens.filter((t) => candTokens.includes(t)).length;

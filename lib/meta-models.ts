@@ -52,11 +52,8 @@ export function computeLosslessMetaGroupKey(rawModelId: string): string {
   const isCodeSpecialty = isCodeSpecialtySlug(parsed.normalizedSlug);
   const isVisionSpecialty = isVisionSpecialtySlug(parsed.normalizedSlug);
 
-  // Use canonical catalog identity for known models; otherwise flavor-neutral core signature
-  const identityBase =
-    parsed.confidence >= 0.9
-      ? `canon:${parsed.canonicalId}`
-      : `core:${coreSig || parsed.normalizedSlug || parsed.trimmed.toLowerCase()}`;
+  // Group strictly by flavor-neutral bare core signature without vendor-prefixed canonical IDs
+  const identityBase = `core:${coreSig || parsed.normalizedSlug || parsed.trimmed.toLowerCase()}`;
 
   return [
     identityBase,

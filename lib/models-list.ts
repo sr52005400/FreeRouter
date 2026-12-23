@@ -7,7 +7,6 @@ export interface LiveApiModelEntry {
   created: number;
   owned_by: string;
   freerouter: {
-    canonical_id: string;
     display_name: string;
     vendor: string;
     family: string;
@@ -35,7 +34,6 @@ export function buildLiveModelsList(
     created: createdSec,
     owned_by: group.parsed.vendor.toLowerCase(),
     freerouter: {
-      canonical_id: group.parsed.canonicalId,
       display_name: group.parsed.displayName,
       vendor: group.parsed.vendor,
       family: group.parsed.family,

@@ -18,11 +18,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from './AuthContext';
 import {
+  DECISION_MODEL_ID,
   GITHUB_OWNER,
   GITHUB_REPO,
   MAX_SUGGESTION_CHARS,
   UPDATE_MODEL_ID,
-  evaluateSuggestionRulesLocal,
   isCreatorAccount,
   type SuggestUpdateResponse,
 } from '@/lib/update-suggester';
@@ -77,16 +77,6 @@ export default function SuggestUpdateDialog({
     [user]
   );
 
-  const liveEval = useMemo(
-    () => evaluateSuggestionRulesLocal(suggestion, { isCreator }),
-    [suggestion, isCreator]
-  );
-
-  const displayEval = useMemo(
-    () => evaluateSuggestionRulesLocal(suggestion),
-    [suggestion]
-  );
-
   useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
@@ -120,8 +110,8 @@ export default function SuggestUpdateDialog({
       return;
     }
 
-    if (!isCreator && !liveEval.allowed) {
-      setClientError(liveEval.summary);
+    if (suggestion.trim().length > MAX_SUGGESTION_CHARS) {
+      setClientError(`Keep suggestions under ${MAX_SUGGESTION_CHARS} characters.`);
       return;
     }
 
@@ -220,21 +210,20 @@ export default function SuggestUpdateDialog({
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between text-xs text-slate-500">
                   <span className="font-medium text-slate-700">Submission rules</span>
-                  <span>Evaluated locally &amp; by {UPDATE_MODEL_ID}</span>
+                  <span>Evaluated by Gemini Decision ({DECISION_MODEL_ID})</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {RULE_META.map((rule) => {
-                    const hasInput = suggestion.trim().length > 0;
-                    const activeEval = result?.rules ?? displayEval.rules;
-                    const status = activeEval[rule.key];
-                    const showResult = hasInput || Boolean(result);
-                    const ruleText =
-                      showResult && !result?.bypassCreator ? status.reason : rule.hint;
+                    const hasDecision = Boolean(result && !result.bypassCreator && result.rules);
+                    const status = hasDecision ? result!.rules[rule.key] : null;
+                    const showOutcome =
+                      Boolean(status) && result?.status !== 'unavailable';
+                    const ruleText = showOutcome && status ? status.reason : rule.hint;
                     return (
                       <div
                         key={rule.key}
                         className={`rounded-xl border p-3 transition-colors ${
-                          !showResult
+                          !showOutcome || !status
                             ? 'border-slate-200 bg-slate-50/60'
                             : status.passed
                               ? 'border-emerald-200 bg-emerald-50/60'
@@ -244,7 +233,7 @@ export default function SuggestUpdateDialog({
                         <div className="flex items-center justify-between gap-2 text-xs font-semibold">
                           <span
                             className={
-                              !showResult
+                              !showOutcome || !status
                                 ? 'text-slate-800'
                                 : status.passed
                                   ? 'text-emerald-800'
@@ -253,7 +242,8 @@ export default function SuggestUpdateDialog({
                           >
                             {rule.label}
                           </span>
-                          {showResult &&
+                          {showOutcome &&
+                            status &&
                             (status.passed ? (
                               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                             ) : (
@@ -333,7 +323,9 @@ export default function SuggestUpdateDialog({
                     <Loader2 className="w-4 h-4 animate-spin text-blue-600 shrink-0" />
                     <div className="space-y-0.5">
                       <p className="font-semibold text-slate-900">
-                        Running {UPDATE_MODEL_ID} update agent...
+                        {isCreator
+                          ? `Running ${UPDATE_MODEL_ID} update agent...`
+                          : `Evaluating rules with ${DECISION_MODEL_ID}...`}
                       </p>
                       <p className="text-slate-500">
                         Checking rules, inspecting {GITHUB_OWNER}/{GITHUB_REPO}, and preparing a

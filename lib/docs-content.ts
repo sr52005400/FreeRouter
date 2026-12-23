@@ -55,7 +55,7 @@ export const DOCS_ENDPOINTS: DocsEndpointEntry[] = [
     method: 'GET',
     path: '/api/v1/models',
     auth: 'Public',
-    desc: 'Returns an OpenAI-compatible list of live models actually hosted by active, healthy pool providers, enriched with canonical IDs, vendor metadata, and capabilities.',
+    desc: 'Returns an OpenAI-compatible list of live models actually hosted by active, healthy pool providers, enriched with vendor metadata and capabilities.',
   },
   {
     method: 'POST',

@@ -1,6 +1,6 @@
 {
   "name": "ai-studio-applet",
-  "version": "1.0.1",
+  "version": "1.0.3",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -13,7 +13,7 @@
   "dependencies": {
     "@ai-sdk/openai": "^4.0.141",
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
-    "@google/genai": "^2.4.0",
+    "@google/genai": "^3.12.0",
     "@hookform/resolvers": "^5.2.1",
     "@monaco-editor/react": "^4.7.0",
     "@octokit/rest": "^22.0.1",

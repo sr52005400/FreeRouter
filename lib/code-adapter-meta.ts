@@ -1,16 +1,29 @@
 export type ProviderType = 'openai' | 'code';
 
-export const MAX_CODE_ADAPTER_BYTES = 32 * 1024;
+export const MAX_CODE_ADAPTER_BYTES = 1024 * 1024; // 1 MB generous ceiling (no artificial 32 KB limit)
 export const CODE_DEFAULT_BASE_URL = 'https://code-adapter.freerouter.invalid';
 
-export const ALLOWED_CODE_PACKAGES = [
+/**
+ * Autocomplete hints only — NOT an allowlist. All valid NPM packages are permitted.
+ */
+export const SUGGESTED_CODE_PACKAGES = [
   '@google/genai',
+  '@anthropic-ai/sdk',
+  'openai',
+  '@mistralai/mistralai',
+  'cohere-ai',
+  'groq-sdk',
   '@ai-sdk/openai',
+  '@ai-sdk/anthropic',
+  '@ai-sdk/google',
   'ai',
   'zod',
+  'axios',
+  '@huggingface/inference',
+  'together-ai',
+  'replicate',
+  'ollama',
 ] as const;
-
-export type AllowedCodePackage = (typeof ALLOWED_CODE_PACKAGES)[number];
 
 export interface CodePlaceholderDoc {
   name: string;
@@ -141,7 +154,7 @@ export interface CodeAdapterAnalysis {
 }
 
 export const DISALLOWED_CODE_PATTERNS: ReadonlyArray<{ regex: RegExp; reason: string }> = [
-  { regex: /\bimport\s*\(/g, reason: 'Dynamic import() is not allowed in code adapters.' },
+  { regex: /\bimport\s*\(/g, reason: 'Dynamic import() is not allowed in code adapters. Use top-level static imports.' },
   { regex: /\beval\s*\(/g, reason: 'eval() is not allowed in code adapters.' },
   { regex: /\bnew\s+Function\b|\bFunction\s*\(/g, reason: 'Dynamic Function creation is not allowed.' },
   { regex: /\bprocess\b/g, reason: 'Direct access to process is blocked for security.' },
@@ -151,7 +164,103 @@ export const DISALLOWED_CODE_PATTERNS: ReadonlyArray<{ regex: RegExp; reason: st
   { regex: /\bnode:/g, reason: 'Node.js built-in module imports (node:*) are blocked.' },
 ];
 
-const ALLOWED_PACKAGE_SET = new Set<string>(ALLOWED_CODE_PACKAGES);
+const BLOCKED_NODE_BUILTINS = new Set<string>([
+  'assert',
+  'async_hooks',
+  'child_process',
+  'cluster',
+  'console',
+  'constants',
+  'dgram',
+  'diagnostics_channel',
+  'dns',
+  'domain',
+  'fs',
+  'http',
+  'http2',
+  'https',
+  'inspector',
+  'module',
+  'net',
+  'os',
+  'path',
+  'perf_hooks',
+  'process',
+  'punycode',
+  'querystring',
+  'readline',
+  'repl',
+  'sea',
+  'sqlite',
+  'stream',
+  'string_decoder',
+  'sys',
+  'test',
+  'timers',
+  'tls',
+  'trace_events',
+  'tty',
+  'url',
+  'util',
+  'v8',
+  'vm',
+  'wasi',
+  'worker_threads',
+  'zlib',
+]);
+
+const NPM_SPECIFIER_REGEX = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*(?:\/[A-Za-z0-9._-]+)*$/;
+
+export function getBaseNpmPackageName(specifier: string): string {
+  const clean = specifier.trim();
+  if (clean.startsWith('@')) {
+    const parts = clean.split('/');
+    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : clean;
+  }
+  return clean.split('/')[0] ?? clean;
+}
+
+export function isValidNpmPackageSpecifier(
+  specifier: string
+): { ok: true; pkg: string; basePkg: string } | { ok: false; error: string } {
+  const clean = specifier.trim();
+  if (!clean) {
+    return { ok: false, error: 'Package specifier cannot be empty.' };
+  }
+  if (clean.length > 214) {
+    return { ok: false, error: `Package specifier "${clean.slice(0, 40)}..." exceeds NPM length limit (214 chars).` };
+  }
+  if (clean.startsWith('node:')) {
+    return { ok: false, error: 'Node.js built-in module imports (node:*) are blocked.' };
+  }
+  if (
+    clean.startsWith('.') ||
+    clean.startsWith('/') ||
+    clean.includes('\\') ||
+    clean.includes('..') ||
+    /^[a-zA-Z]+:/.test(clean)
+  ) {
+    return {
+      ok: false,
+      error: `Invalid NPM package specifier "${clean}". Only registry package names are allowed (no relative, absolute, or URL imports).`,
+    };
+  }
+  if (!NPM_SPECIFIER_REGEX.test(clean)) {
+    return {
+      ok: false,
+      error: `Invalid NPM package name "${clean}".`,
+    };
+  }
+  const basePkg = getBaseNpmPackageName(clean);
+  if (BLOCKED_NODE_BUILTINS.has(basePkg)) {
+    return {
+      ok: false,
+      error: `Node.js built-in module "${basePkg}" is blocked for security. Use NPM packages or built-in $fetch.`,
+    };
+  }
+  return { ok: true, pkg: clean, basePkg };
+}
+
 const utf8Encoder = new TextEncoder();
 
 export function getUtf8ByteLength(text: string): number {
@@ -188,17 +297,6 @@ function makeIssueAtSpan(
     endLineNumber: end.lineNumber,
     endColumn: end.column,
   };
-}
-
-function checkAllowedPackage(specifier: string): { ok: true; pkg: string } | { ok: false; error: string } {
-  const clean = specifier.trim();
-  if (!ALLOWED_PACKAGE_SET.has(clean)) {
-    return {
-      ok: false,
-      error: `Package "${clean}" is not in the allowed runtime allowlist (${ALLOWED_CODE_PACKAGES.join(', ')}). Use built-in $fetch for custom HTTP APIs.`,
-    };
-  }
-  return { ok: true, pkg: clean };
 }
 
 function findDisallowedControlCharOffset(code: string): number {
@@ -279,17 +377,17 @@ export function analyzeCodeAdapterSource(rawCode: string): CodeAdapterAnalysis {
 
   // Rewrite mixed imports: import Default, { a, b as c } from 'pkg';
   const mixedImportRegex =
-    /^\s*import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]\s*;?\s*$/gm;
+    /^\s*import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]\s*(?:;|$)/gm;
   const mixedScan = new RegExp(mixedImportRegex.source, mixedImportRegex.flags);
   let scanMatch: RegExpExecArray | null;
   while ((scanMatch = mixedScan.exec(rawCode)) !== null) {
-    const check = checkAllowedPackage(scanMatch[3]);
+    const check = isValidNpmPackageSpecifier(scanMatch[3]);
     if (!check.ok) {
       recordSpecifierIssue(scanMatch[0], scanMatch.index, scanMatch[3], check.error);
     }
   }
   rewritten = rewritten.replace(mixedImportRegex, (_full, defName: string, namedPart: string, spec: string) => {
-    const check = checkAllowedPackage(spec);
+    const check = isValidNpmPackageSpecifier(spec);
     if (!check.ok) return '';
     packages.add(check.pkg);
     const cleanedNamed = namedPart.replace(/\bas\b/g, ':').trim();
@@ -298,16 +396,16 @@ export function analyzeCodeAdapterSource(rawCode: string): CodeAdapterAnalysis {
   });
 
   // Rewrite named imports: import { a, b as c } from 'pkg';
-  const namedImportRegex = /^\s*import\s+\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]\s*;?\s*$/gm;
+  const namedImportRegex = /^\s*import\s+\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]\s*(?:;|$)/gm;
   const namedScan = new RegExp(namedImportRegex.source, namedImportRegex.flags);
   while ((scanMatch = namedScan.exec(rawCode)) !== null) {
-    const check = checkAllowedPackage(scanMatch[2]);
+    const check = isValidNpmPackageSpecifier(scanMatch[2]);
     if (!check.ok) {
       recordSpecifierIssue(scanMatch[0], scanMatch.index, scanMatch[2], check.error);
     }
   }
   rewritten = rewritten.replace(namedImportRegex, (_full, namedPart: string, spec: string) => {
-    const check = checkAllowedPackage(spec);
+    const check = isValidNpmPackageSpecifier(spec);
     if (!check.ok) return '';
     packages.add(check.pkg);
     const cleanedNamed = namedPart.replace(/\bas\b/g, ':').trim();
@@ -315,32 +413,32 @@ export function analyzeCodeAdapterSource(rawCode: string): CodeAdapterAnalysis {
   });
 
   // Rewrite namespace imports: import * as Ns from 'pkg';
-  const namespaceImportRegex = /^\s*import\s+\*\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*from\s*['"]([^'"]+)['"]\s*;?\s*$/gm;
+  const namespaceImportRegex = /^\s*import\s+\*\s+as\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*from\s*['"]([^'"]+)['"]\s*(?:;|$)/gm;
   const nsScan = new RegExp(namespaceImportRegex.source, namespaceImportRegex.flags);
   while ((scanMatch = nsScan.exec(rawCode)) !== null) {
-    const check = checkAllowedPackage(scanMatch[2]);
+    const check = isValidNpmPackageSpecifier(scanMatch[2]);
     if (!check.ok) {
       recordSpecifierIssue(scanMatch[0], scanMatch.index, scanMatch[2], check.error);
     }
   }
   rewritten = rewritten.replace(namespaceImportRegex, (_full, nsName: string, spec: string) => {
-    const check = checkAllowedPackage(spec);
+    const check = isValidNpmPackageSpecifier(spec);
     if (!check.ok) return '';
     packages.add(check.pkg);
     return `const ${nsName} = __require(${JSON.stringify(check.pkg)});`;
   });
 
   // Rewrite default imports: import Default from 'pkg';
-  const defaultImportRegex = /^\s*import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*from\s*['"]([^'"]+)['"]\s*;?\s*$/gm;
+  const defaultImportRegex = /^\s*import\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*from\s*['"]([^'"]+)['"]\s*(?:;|$)/gm;
   const defScan = new RegExp(defaultImportRegex.source, defaultImportRegex.flags);
   while ((scanMatch = defScan.exec(rawCode)) !== null) {
-    const check = checkAllowedPackage(scanMatch[2]);
+    const check = isValidNpmPackageSpecifier(scanMatch[2]);
     if (!check.ok) {
       recordSpecifierIssue(scanMatch[0], scanMatch.index, scanMatch[2], check.error);
     }
   }
   rewritten = rewritten.replace(defaultImportRegex, (_full, defName: string, spec: string) => {
-    const check = checkAllowedPackage(spec);
+    const check = isValidNpmPackageSpecifier(spec);
     if (!check.ok) return '';
     packages.add(check.pkg);
     const tmpVar = `__mod_${packages.size}_${defName}`;
@@ -351,11 +449,11 @@ export function analyzeCodeAdapterSource(rawCode: string): CodeAdapterAnalysis {
   if (/^\s*import\s+/m.test(rewritten)) {
     const rawImportRegex = /^[ \t]*import[ \t]+[^\n]*/gm;
     const supportedChecks = [
-      /^[ \t]*import[ \t]+[A-Za-z_$][A-Za-z0-9_$]*[ \t]*,[ \t]*\{[^}]+\}[ \t]*from[ \t]*['"][^'"]+['"][ \t]*;?[ \t]*$/,
-      /^[ \t]*import[ \t]+\{[^}]+\}[ \t]*from[ \t]*['"][^'"]+['"][ \t]*;?[ \t]*$/,
-      /^[ \t]*import[ \t]+\*[ \t]+as[ \t]+[A-Za-z_$][A-Za-z0-9_$]*[ \t]*from[ \t]*['"][^'"]+['"][ \t]*;?[ \t]*$/,
-      /^[ \t]*import[ \t]+[A-Za-z_$][A-Za-z0-9_$]*[ \t]*from[ \t]*['"][^'"]+['"][ \t]*;?[ \t]*$/,
-      /^[ \t]*import[ \t]+['"][^'"]+['"][ \t]*;?[ \t]*$/,
+      /^[ \t]*import[ \t]+[A-Za-z_$][A-Za-z0-9_$]*[ \t]*,[ \t]*\{[^}]+\}[ \t]*from[ \t]*['"][^'"]+['"][ \t]*(?:;|$)/,
+      /^[ \t]*import[ \t]+\{[^}]+\}[ \t]*from[ \t]*['"][^'"]+['"][ \t]*(?:;|$)/,
+      /^[ \t]*import[ \t]+\*[ \t]+as[ \t]+[A-Za-z_$][A-Za-z0-9_$]*[ \t]*from[ \t]*['"][^'"]+['"][ \t]*(?:;|$)/,
+      /^[ \t]*import[ \t]+[A-Za-z_$][A-Za-z0-9_$]*[ \t]*from[ \t]*['"][^'"]+['"][ \t]*(?:;|$)/,
+      /^[ \t]*import[ \t]+['"][^'"]+['"][ \t]*(?:;|$)/,
       /^[ \t]*import[ \t]*\(/,
     ];
     let impMatch: RegExpExecArray | null;
@@ -368,7 +466,7 @@ export function analyzeCodeAdapterSource(rawCode: string): CodeAdapterAnalysis {
             rawCode,
             impMatch.index,
             impMatch.index + line.length,
-            'Unsupported import syntax. Use standard single-line import statements for allowed packages.'
+            'Unsupported import syntax. Use standard single-line import statements for NPM packages.'
           )
         );
         recorded = true;
@@ -380,7 +478,7 @@ export function analyzeCodeAdapterSource(rawCode: string): CodeAdapterAnalysis {
           rawCode,
           0,
           Math.max(1, rawCode.length),
-          'Unsupported import syntax. Use standard single-line import statements for allowed packages.'
+          'Unsupported import syntax. Use standard single-line import statements for NPM packages.'
         )
       );
     }
@@ -390,13 +488,13 @@ export function analyzeCodeAdapterSource(rawCode: string): CodeAdapterAnalysis {
   const requireRegex = /\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
   const reqScan = new RegExp(requireRegex.source, requireRegex.flags);
   while ((scanMatch = reqScan.exec(rawCode)) !== null) {
-    const check = checkAllowedPackage(scanMatch[1]);
+    const check = isValidNpmPackageSpecifier(scanMatch[1]);
     if (!check.ok) {
       recordSpecifierIssue(scanMatch[0], scanMatch.index, scanMatch[1], check.error);
     }
   }
   rewritten = rewritten.replace(requireRegex, (_full, spec: string) => {
-    const check = checkAllowedPackage(spec);
+    const check = isValidNpmPackageSpecifier(spec);
     if (!check.ok) return '';
     packages.add(check.pkg);
     return `__require(${JSON.stringify(check.pkg)})`;
@@ -435,4 +533,3 @@ export function analyzeCodeAdapterSource(rawCode: string): CodeAdapterAnalysis {
     rewrittenCode: rewritten,
   };
 }
-

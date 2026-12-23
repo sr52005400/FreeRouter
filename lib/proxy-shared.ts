@@ -15,7 +15,7 @@ export const PUBLIC_PROXY_CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Headers':
     'Content-Type, Authorization, X-Title, HTTP-Referer, x-api-key, anthropic-version, anthropic-beta, OpenAI-Beta',
   'Access-Control-Expose-Headers':
-    'X-FreeRouter-Provider, X-FreeRouter-Resolved-Model, X-FreeRouter-Similarity, X-FreeRouter-Latency-Ms, X-FreeRouter-Protocol, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After',
+    'X-FreeRouter-Provider, X-FreeRouter-Resolved-Model, X-FreeRouter-Similarity, X-FreeRouter-Latency-Ms, X-FreeRouter-Protocol, X-FreeRouter-Tool-Fallback, X-RateLimit-Limit, X-RateLimit-Remaining, Retry-After',
   'X-Content-Type-Options': 'nosniff',
 };
 

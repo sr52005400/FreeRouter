@@ -1,4 +1,4 @@
-export const APP_VERSION = 'v1.0.1';
+export const APP_VERSION = 'v1.0.3';
 
 export interface ChangelogChangeItem {
   category: 'Added' | 'Changed' | 'Removed' | 'Fixed';
@@ -15,6 +15,50 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: 'v1.0.3',
+    date: '2026-12-23',
+    channel: 'Release',
+    title: 'All NPM Packages, AI Adapter Generator & Tool Call Fallback',
+    summary:
+      'Removes the artificial NPM package allowlist and tight adapter size cap, replaces default code editing with a plain-English provider input powered by Gemini Web Search, and adds an automatic JSON schema fallback when native function calling returns HTTP 400.',
+    changes: [
+      {
+        category: 'Removed',
+        text: 'Removed the artificial 4-package NPM allowlist (and raised the code adapter ceiling to 1 MB) so adapters can import any valid NPM registry package, installed on demand in an isolated cache directory.',
+      },
+      {
+        category: 'Added',
+        text: 'Added a Gemini Web Search adapter generator (POST /api/providers/generate-adapter) and replaced the default Key Vault code editor with a simple provider description input while keeping Monaco inside an optional advanced toggle.',
+      },
+      {
+        category: 'Added',
+        text: 'Added an automatic JSON schema tool-calling fallback when upstream function calling returns HTTP 400, constraining output and function_call (enum of available functions plus "skip") and returning normal tool_calls or plain responses seamlessly.',
+      },
+    ],
+  },
+  {
+    version: 'v1.0.2',
+    date: '2026-12-23',
+    channel: 'Release',
+    title: 'Gemini Decision Rule Gate & Bare Model ID Routing',
+    summary:
+      'Upgrades Suggest Update rule evaluation to the Gemini Decisions API (gemini-decision-2) with calibrated probabilities, and removes the vendor-prefixed canonical model ID resolver so routing matches bare and provider-native model IDs directly.',
+    changes: [
+      {
+        category: 'Added',
+        text: 'Integrated Gemini Decision (gemini-decision-2 via @google/genai v3 Decisions API on v1beta) to evaluate Serious (no pop culture) and Lossless (preserving the core idea) submission rules with calibrated pass probabilities.',
+      },
+      {
+        category: 'Removed',
+        text: 'Removed the vendor-prefixed canonical model ID resolver (canonicalId / canonical_id equivalence step) across model recognition, meta-models, /api/v1/models, and proxy 404 payloads.',
+      },
+      {
+        category: 'Changed',
+        text: 'Updated non-admin submission rules to Serious (no pop culture) and Lossless (preserving the core idea) and bumped release metadata to v1.0.2.',
+      },
+    ],
+  },
   {
     version: 'v1.0.1',
     date: '2026-12-23',

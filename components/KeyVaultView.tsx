@@ -13,7 +13,7 @@ import type { CodeAdapterEditorHandle } from './CodeAdapterEditor';
 import AddProviderForm from './vault/AddProviderForm';
 import ProviderCard from './vault/ProviderCard';
 import VaultAuthGate from './vault/VaultAuthGate';
-import { CODE_ADAPTER_TEMPLATES } from '@/lib/code-adapter-meta';
+import type { GroundedSource } from '@/lib/provider-adapter-generator';
 import type { OwnerProviderView, ProviderType, RateLimitUnit } from '@/lib/types';
 import { parseRateLimitInput } from '@/lib/vault-helpers';
 
@@ -22,6 +22,17 @@ interface KeyVaultViewProps {
   encryptionPersistent: boolean;
   onRefresh: () => Promise<void>;
   onOpenTos: () => void;
+}
+
+interface GenerateAdapterApiResponse {
+  ok?: boolean;
+  code?: string;
+  packages?: string[];
+  suggestedModels?: string[];
+  baseUrl?: string;
+  summary?: string;
+  sources?: GroundedSource[];
+  error?: string;
 }
 
 export default function KeyVaultView({
@@ -37,7 +48,15 @@ export default function KeyVaultView({
   const [label, setLabel] = useState('');
   const [baseUrl, setBaseUrl] = useState('https://openrouter.ai/api/v1');
   const [apiKey, setApiKey] = useState('');
-  const [adapterCode, setAdapterCode] = useState(CODE_ADAPTER_TEMPLATES[0].code);
+  const [providerDescription, setProviderDescription] = useState('');
+  const [adapterCode, setAdapterCode] = useState('');
+  const [adapterGenerated, setAdapterGenerated] = useState(false);
+  const [adapterSummary, setAdapterSummary] = useState<string | null>(null);
+  const [adapterPackages, setAdapterPackages] = useState<string[]>([]);
+  const [adapterSources, setAdapterSources] = useState<GroundedSource[]>([]);
+  const [adapterSuggestedModels, setAdapterSuggestedModels] = useState<string[]>([]);
+  const [adapterExpanded, setAdapterExpanded] = useState(false);
+  const [generatingAdapter, setGeneratingAdapter] = useState(false);
   const [manualModels, setManualModels] = useState('');
   const [autoDiscover, setAutoDiscover] = useState(true);
   const [customRateLimitEnabled, setCustomRateLimitEnabled] = useState(false);
@@ -54,6 +73,8 @@ export default function KeyVaultView({
   const [rotateKeyValue, setRotateKeyValue] = useState('');
   const [codeEditingId, setCodeEditingId] = useState<string | null>(null);
   const [editCodeValue, setEditCodeValue] = useState('');
+  const [editProviderDesc, setEditProviderDesc] = useState('');
+  const [regeneratingId, setRegeneratingId] = useState<string | null>(null);
   const [rateEditingId, setRateEditingId] = useState<string | null>(null);
   const [editRateEnabled, setEditRateEnabled] = useState(false);
   const [editRateCount, setEditRateCount] = useState('60');
@@ -75,6 +96,97 @@ export default function KeyVaultView({
       setBaseUrl('');
     }
     setFormError(null);
+  };
+
+  const requestGeneratedAdapter = async (
+    token: string,
+    description: string,
+    targetBaseUrl?: string,
+    targetModels?: string[]
+  ): Promise<GenerateAdapterApiResponse> => {
+    const res = await fetch('/api/providers/generate-adapter', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        providerDescription: description,
+        baseUrl: targetBaseUrl?.trim() || undefined,
+        models: targetModels && targetModels.length > 0 ? targetModels : undefined,
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as GenerateAdapterApiResponse;
+    if (!res.ok || !data.ok || !data.code) {
+      return {
+        ok: false,
+        error: data.error || `Adapter generation failed (HTTP ${res.status}).`,
+      };
+    }
+    return data;
+  };
+
+  const handleGenerateAdapter = async (): Promise<GenerateAdapterApiResponse | null> => {
+    setFormError(null);
+    setFormSuccess(null);
+
+    if (!user) {
+      setFormError('Please sign in with Google before generating a provider adapter.');
+      return null;
+    }
+    if (providerDescription.trim().length < 2) {
+      setFormError('Please describe which API provider you want to connect.');
+      return null;
+    }
+
+    const token = await getIdToken();
+    if (!token) {
+      setFormError('Unable to obtain Google authentication token.');
+      return null;
+    }
+
+    const modelsList = manualModels
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    setGeneratingAdapter(true);
+    try {
+      const data = await requestGeneratedAdapter(
+        token,
+        providerDescription,
+        baseUrl,
+        modelsList
+      );
+      if (!data.ok || !data.code) {
+        setFormError(data.error || 'Could not generate adapter code.');
+        return null;
+      }
+
+      setAdapterCode(data.code);
+      setAdapterGenerated(true);
+      setAdapterSummary(data.summary ?? null);
+      setAdapterPackages(Array.isArray(data.packages) ? data.packages : []);
+      setAdapterSources(Array.isArray(data.sources) ? data.sources : []);
+      const suggested = Array.isArray(data.suggestedModels) ? data.suggestedModels : [];
+      setAdapterSuggestedModels(suggested);
+
+      if (!label.trim()) {
+        setLabel(providerDescription.trim().slice(0, 60));
+      }
+      if (!baseUrl.trim() && data.baseUrl) {
+        setBaseUrl(data.baseUrl);
+      }
+      if (!manualModels.trim() && suggested.length > 0) {
+        setManualModels(suggested.slice(0, 5).join(', '));
+      }
+      return data;
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to generate adapter.');
+      return null;
+    } finally {
+      setGeneratingAdapter(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -104,20 +216,44 @@ export default function KeyVaultView({
       return;
     }
 
+    let effectiveCode = adapterCode;
+    let effectiveBaseUrl = baseUrl;
+    let effectiveModels = manualModels
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    // For non-technical users: auto-generate the adapter when they just typed the provider name
+    if (providerType === 'code' && !effectiveCode.trim()) {
+      if (providerDescription.trim().length < 2) {
+        setFormError('Describe which API provider you want to add (or click Generate Adapter).');
+        return;
+      }
+      const generated = await handleGenerateAdapter();
+      if (!generated?.ok || !generated.code) return;
+      effectiveCode = generated.code;
+      if (!effectiveBaseUrl.trim() && generated.baseUrl) {
+        effectiveBaseUrl = generated.baseUrl;
+      }
+      if (effectiveModels.length === 0 && generated.suggestedModels?.length) {
+        effectiveModels = generated.suggestedModels.slice(0, 5);
+      }
+    }
+
+    if (providerType === 'code' && effectiveModels.length === 0) {
+      setFormError('Provide at least one supported model ID (or click Generate Adapter to auto-suggest models).');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const modelsList = manualModels
-        .split(/[\n,]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-
       const result = await createProviderAction(token, {
         label,
         providerType,
-        baseUrl: providerType === 'code' ? baseUrl.trim() || undefined : baseUrl,
+        baseUrl: providerType === 'code' ? effectiveBaseUrl.trim() || undefined : effectiveBaseUrl,
         apiKey,
-        adapterCode: providerType === 'code' ? adapterCode : undefined,
-        models: modelsList,
+        adapterCode: providerType === 'code' ? effectiveCode : undefined,
+        models: effectiveModels,
         autoDiscover: providerType === 'code' ? false : autoDiscover,
         tosAccepted,
         rateLimitCount: parsedLimit.count,
@@ -131,13 +267,21 @@ export default function KeyVaultView({
 
       setLabel('');
       setApiKey('');
+      setProviderDescription('');
+      setAdapterCode('');
+      setAdapterGenerated(false);
+      setAdapterSummary(null);
+      setAdapterPackages([]);
+      setAdapterSources([]);
+      setAdapterSuggestedModels([]);
+      setAdapterExpanded(false);
       setManualModels('');
       setCustomRateLimitEnabled(false);
       setRateLimitCount('60');
       setRateLimitUnit('minute');
       setFormSuccess(
         providerType === 'code'
-          ? `Encrypted and added code adapter "${result.provider.label}" for ${result.provider.models.length} model(s).`
+          ? `Encrypted and added AI adapter "${result.provider.label}" for ${result.provider.models.length} model(s).`
           : `Encrypted and added "${result.provider.label}" with ${result.provider.models.length} discovered models.`
       );
       await onRefresh();
@@ -162,13 +306,38 @@ export default function KeyVaultView({
       if (result.ok) {
         setCodeEditingId(null);
         setEditCodeValue('');
-        setFormSuccess(`Updated and re-encrypted adapter code for "${result.provider.label}".`);
+        setEditProviderDesc('');
+        setFormSuccess(`Updated and re-encrypted adapter for "${result.provider.label}".`);
         await onRefresh();
       } else {
         setFormError(result.error);
       }
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleRegenerateCodeForProvider = async (provider: OwnerProviderView) => {
+    const desc = editProviderDesc.trim() || provider.label;
+    const token = await getIdToken();
+    if (!token) return;
+    setFormError(null);
+    setRegeneratingId(provider.id);
+    try {
+      const data = await requestGeneratedAdapter(
+        token,
+        desc,
+        provider.baseUrl,
+        provider.models
+      );
+      if (!data.ok || !data.code) {
+        setFormError(data.error || 'Could not regenerate adapter code.');
+        return;
+      }
+      setEditCodeValue(data.code);
+      setFormSuccess(`Regenerated adapter for "${provider.label}" — click Save Adapter to apply.`);
+    } finally {
+      setRegeneratingId(null);
     }
   };
 
@@ -282,8 +451,9 @@ export default function KeyVaultView({
             Encrypted Key Vault
           </h1>
           <p className="text-sm text-slate-600 max-w-2xl">
-            Contribute an OpenAI-compatible API key and Base URL, or register a custom NPM-based
-            JavaScript adapter using placeholders like{' '}
+            Contribute an OpenAI-compatible API key and Base URL, or simply tell us which API
+            provider you use and Gemini searches the web to generate a JavaScript adapter using any
+            needed NPM packages and placeholders like{' '}
             <code className="font-mono text-slate-800">$model</code>,{' '}
             <code className="font-mono text-slate-800">$prompt</code>,{' '}
             <code className="font-mono text-slate-800">$input</code>, and{' '}
@@ -326,7 +496,15 @@ export default function KeyVaultView({
           label={label}
           baseUrl={baseUrl}
           apiKey={apiKey}
+          providerDescription={providerDescription}
           adapterCode={adapterCode}
+          adapterGenerated={adapterGenerated}
+          adapterSummary={adapterSummary}
+          adapterPackages={adapterPackages}
+          adapterSources={adapterSources}
+          adapterSuggestedModels={adapterSuggestedModels}
+          adapterExpanded={adapterExpanded}
+          generatingAdapter={generatingAdapter}
           manualModels={manualModels}
           autoDiscover={autoDiscover}
           customRateLimitEnabled={customRateLimitEnabled}
@@ -341,7 +519,20 @@ export default function KeyVaultView({
           onLabelChange={setLabel}
           onBaseUrlChange={setBaseUrl}
           onApiKeyChange={setApiKey}
-          onAdapterCodeChange={setAdapterCode}
+          onProviderDescriptionChange={(val) => {
+            setProviderDescription(val);
+            if (adapterGenerated) {
+              setAdapterGenerated(false);
+            }
+          }}
+          onAdapterCodeChange={(val) => {
+            setAdapterCode(val);
+            if (val.trim().length >= 10) {
+              setAdapterGenerated(true);
+            }
+          }}
+          onToggleAdapterExpanded={() => setAdapterExpanded((prev) => !prev)}
+          onGenerateAdapter={() => void handleGenerateAdapter()}
           onManualModelsChange={setManualModels}
           onAutoDiscoverChange={setAutoDiscover}
           onCustomRateLimitEnabledChange={setCustomRateLimitEnabled}
@@ -374,6 +565,8 @@ export default function KeyVaultView({
                     rotateKeyValue={rotateKeyValue}
                     codeEditingId={codeEditingId}
                     editCodeValue={editCodeValue}
+                    editProviderDesc={editProviderDesc}
+                    regeneratingId={regeneratingId}
                     rateEditingId={rateEditingId}
                     editRateEnabled={editRateEnabled}
                     editRateCount={editRateCount}
@@ -395,12 +588,16 @@ export default function KeyVaultView({
                       setRateEditingId(null);
                       setCodeEditingId(target.id);
                       setEditCodeValue('');
+                      setEditProviderDesc(target.label);
                     }}
                     onCancelEditCode={() => {
                       setCodeEditingId(null);
                       setEditCodeValue('');
+                      setEditProviderDesc('');
                     }}
                     onEditCodeValueChange={setEditCodeValue}
+                    onEditProviderDescChange={setEditProviderDesc}
+                    onRegenerateCode={(target) => void handleRegenerateCodeForProvider(target)}
                     onSaveCode={(id) => void handleSaveCode(id)}
                     onStartEditRate={(target) => {
                       setEditingId(null);

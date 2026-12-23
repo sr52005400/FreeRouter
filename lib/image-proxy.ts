@@ -317,11 +317,11 @@ export async function handleImagePassthrough(
     const parsedModel = parseModelId(requestedModel);
     return replyError(
       404,
-      `No healthy image-capable upstream provider found for model "${requestedModel}" (canonical: ${parsedModel.canonicalId}). Add a compatible API key and Base URL in Key Vault.`,
+      `No healthy image-capable upstream provider found for model "${requestedModel}". Add a compatible API key and Base URL in Key Vault.`,
       'no_healthy_provider',
       {
         parsed_model: {
-          canonical_id: parsedModel.canonicalId,
+          normalized_slug: parsedModel.normalizedSlug,
           vendor: parsedModel.vendor,
           family: parsedModel.family,
           modality: 'image',

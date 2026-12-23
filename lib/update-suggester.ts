@@ -1,4 +1,5 @@
 export const CREATOR_EMAIL = 'barcasouhail284@gmail.com';
+export const DECISION_MODEL_ID = 'gemini-decision-2';
 export const UPDATE_MODEL_ID = 'gpt-6.1-terra';
 export const GITHUB_OWNER = 'sr52005400';
 export const GITHUB_REPO = 'FreeRouter';
@@ -6,9 +7,16 @@ export const MAX_SUGGESTION_CHARS = 4000;
 export const MAX_STAGED_FILES = 8;
 export const MAX_FILE_CONTENT_BYTES = 256 * 1024;
 
+export interface RuleCheckItem {
+  passed: boolean;
+  reason: string;
+  probability?: number;
+  confidence?: number;
+}
+
 export interface RuleCheckResult {
-  serious: { passed: boolean; reason: string };
-  lossless: { passed: boolean; reason: string };
+  serious: RuleCheckItem;
+  lossless: RuleCheckItem;
 }
 
 export interface UpdateEvaluationResult {

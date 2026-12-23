@@ -8,7 +8,9 @@ import {
   CheckCircle2,
   Code2,
   Gauge,
+  Loader2,
   RefreshCw,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import CodeAdapterEditor from '../CodeAdapterEditor';
@@ -24,6 +26,8 @@ interface ProviderCardProps {
   rotateKeyValue: string;
   codeEditingId: string | null;
   editCodeValue: string;
+  editProviderDesc: string;
+  regeneratingId: string | null;
   rateEditingId: string | null;
   editRateEnabled: boolean;
   editRateCount: string;
@@ -35,6 +39,8 @@ interface ProviderCardProps {
   onStartEditCode: (provider: OwnerProviderView) => void;
   onCancelEditCode: () => void;
   onEditCodeValueChange: (val: string) => void;
+  onEditProviderDescChange: (val: string) => void;
+  onRegenerateCode: (provider: OwnerProviderView) => void;
   onSaveCode: (id: string) => void;
   onStartEditRate: (provider: OwnerProviderView) => void;
   onCancelEditRate: () => void;
@@ -55,6 +61,8 @@ export default function ProviderCard({
   rotateKeyValue,
   codeEditingId,
   editCodeValue,
+  editProviderDesc,
+  regeneratingId,
   rateEditingId,
   editRateEnabled,
   editRateCount,
@@ -66,6 +74,8 @@ export default function ProviderCard({
   onStartEditCode,
   onCancelEditCode,
   onEditCodeValueChange,
+  onEditProviderDescChange,
+  onRegenerateCode,
   onSaveCode,
   onStartEditRate,
   onCancelEditRate,
@@ -239,10 +249,33 @@ export default function ProviderCard({
               transition={{ duration: 0.16 }}
               className="flex flex-col gap-2 w-full sm:w-[440px]"
             >
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={editProviderDesc}
+                  onChange={(e) => onEditProviderDescChange(e.target.value)}
+                  placeholder="Describe provider to regenerate adapter..."
+                  aria-label={`Provider description for ${p.label}`}
+                  className="flex-1 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+                />
+                <button
+                  type="button"
+                  onClick={() => onRegenerateCode(p)}
+                  disabled={regeneratingId === p.id || busyId === p.id}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                >
+                  {regeneratingId === p.id ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3 h-3" />
+                  )}
+                  Regenerate
+                </button>
+              </div>
               <CodeAdapterEditor
                 value={editCodeValue}
                 onChange={onEditCodeValueChange}
-                height={220}
+                height={200}
                 ariaLabel={`Updated adapter code for ${p.label}`}
               />
               <div className="flex items-center gap-2 justify-end">
@@ -252,7 +285,7 @@ export default function ProviderCard({
                   disabled={busyId === p.id || !editCodeValue.trim()}
                   className="px-3 py-1.5 text-xs font-medium text-white bg-slate-950 rounded-lg hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
                 >
-                  Save Code
+                  Save Adapter
                 </button>
                 <button
                   type="button"

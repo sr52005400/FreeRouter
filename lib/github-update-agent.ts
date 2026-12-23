@@ -4,15 +4,18 @@ import { generateText, tool } from 'ai';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { APP_VERSION } from './changelog';
+import { evaluateSuggestionWithGeminiDecision } from './gemini-decisions';
 import { handleOpenAiPassthrough } from './proxy-handler';
 import { redactSensitiveTokens } from './security';
 import {
+  DECISION_MODEL_ID,
   GITHUB_OWNER,
   GITHUB_REPO,
+  MAX_SUGGESTION_CHARS,
   UPDATE_MODEL_ID,
   buildGitHubBranchName,
   evaluateSuggestionRulesLocal,
-  parseGatekeeperDecision,
+  normalizeSuggestionText,
   sanitizeRepoPath,
   validateStagedFileChange,
   type AgentStepLog,
@@ -78,11 +81,12 @@ export async function runAutonomousUpdateAgent(params: {
   requesterLabel: string;
 }): Promise<SuggestUpdateResponse> {
   const steps: AgentStepLog[] = [];
-  const localEval = evaluateSuggestionRulesLocal(params.suggestion, {
+  const normalizedSuggestion = normalizeSuggestionText(params.suggestion);
+  const localEval = evaluateSuggestionRulesLocal(normalizedSuggestion, {
     isCreator: params.isCreator,
   });
 
-  if (!localEval.allowed) {
+  if (!normalizedSuggestion || normalizedSuggestion.length > MAX_SUGGESTION_CHARS) {
     return {
       status: 'rejected_rules',
       version: APP_VERSION,
@@ -95,12 +99,50 @@ export async function runAutonomousUpdateAgent(params: {
     };
   }
 
+  let effectiveEval = localEval;
+
   if (localEval.bypassed) {
     steps.push(
       makeStep('creator_bypass', 'Verified creator account bypassed rule gate.', 'info')
     );
   } else {
-    steps.push(makeStep('rules_local', 'Passed local serious (no pop culture) and lossless (preserving the core idea) checks.', 'ok'));
+    const decision = await evaluateSuggestionWithGeminiDecision(normalizedSuggestion);
+    if (!decision.ok) {
+      const safeError = formatErrorMessage(decision.error);
+      steps.push(makeStep('gemini_decision', safeError, 'error'));
+      return {
+        status: 'unavailable',
+        version: APP_VERSION,
+        model: UPDATE_MODEL_ID,
+        repository: `${GITHUB_OWNER}/${GITHUB_REPO}`,
+        bypassCreator: false,
+        rules: {
+          serious: { passed: false, reason: 'Evaluation unavailable — retry once Gemini Decision is reachable.' },
+          lossless: { passed: false, reason: 'Evaluation unavailable — retry once Gemini Decision is reachable.' },
+        },
+        summary: `Gemini Decision (${DECISION_MODEL_ID}) could not evaluate the suggestion.`,
+        error: safeError,
+        steps,
+      };
+    }
+
+    effectiveEval = decision.evaluation;
+    if (!effectiveEval.allowed) {
+      steps.push(makeStep('gemini_decision', effectiveEval.summary, 'blocked'));
+      return {
+        status: 'rejected_rules',
+        version: APP_VERSION,
+        model: UPDATE_MODEL_ID,
+        repository: `${GITHUB_OWNER}/${GITHUB_REPO}`,
+        bypassCreator: false,
+        rules: effectiveEval.rules,
+        summary: effectiveEval.summary,
+        steps,
+      };
+    }
+    steps.push(
+      makeStep('gemini_decision', `Approved by Gemini Decision (${DECISION_MODEL_ID}).`, 'ok')
+    );
   }
 
   const githubToken = process.env.GITHUB_ACCESS_TOKEN?.trim();
@@ -110,8 +152,8 @@ export async function runAutonomousUpdateAgent(params: {
       version: APP_VERSION,
       model: UPDATE_MODEL_ID,
       repository: `${GITHUB_OWNER}/${GITHUB_REPO}`,
-      bypassCreator: localEval.bypassed,
-      rules: localEval.rules,
+      bypassCreator: effectiveEval.bypassed,
+      rules: effectiveEval.rules,
       summary: 'GitHub token is not configured on this server.',
       error:
         'GITHUB_ACCESS_TOKEN is missing from the server environment. Configure it to enable autonomous pull requests on sr52005400/FreeRouter.',
@@ -123,62 +165,6 @@ export async function runAutonomousUpdateAgent(params: {
   }
 
   const model = createInternalFreeRouterModel();
-  let effectiveEval = localEval;
-
-  if (!params.isCreator) {
-    try {
-      const gateResult = await generateText({
-        model,
-        temperature: 0,
-        system: [
-          'You are the strict update gatekeeper for FreeRouter (an OpenAI/Anthropic-compatible passthrough proxy with an AES-256-GCM key vault).',
-          'Evaluate the user update suggestion strictly against two rules:',
-          '1. serious: Genuine, constructive product or engineering improvement with NO pop culture references (no memes, jokes, movies, TV, anime, games, celebrities, fandoms, viral slang, spam, trolling, or malicious intent).',
-          '2. lossless: Preserves the core idea of FreeRouter along with existing data, user keys, encryption, authentication, security controls, and API compatibility.',
-          'Return ONLY valid JSON with this exact shape:',
-          '{"serious":{"passed":boolean,"reason":"short reason"},"lossless":{"passed":boolean,"reason":"short reason"},"summary":"one short sentence"}',
-        ].join('\n'),
-        prompt: `Update suggestion:\n"""\n${params.suggestion}\n"""`,
-      });
-
-      const parsedDecision = parseGatekeeperDecision(gateResult.text);
-      if (parsedDecision) {
-        effectiveEval = parsedDecision;
-        if (!parsedDecision.allowed) {
-          steps.push(makeStep('rules_ai', parsedDecision.summary, 'blocked'));
-          return {
-            status: 'rejected_rules',
-            version: APP_VERSION,
-            model: UPDATE_MODEL_ID,
-            repository: `${GITHUB_OWNER}/${GITHUB_REPO}`,
-            bypassCreator: false,
-            rules: parsedDecision.rules,
-            summary: parsedDecision.summary,
-            steps,
-          };
-        }
-        steps.push(makeStep('rules_ai', `Approved by ${UPDATE_MODEL_ID} gatekeeper.`, 'ok'));
-      } else {
-        steps.push(
-          makeStep('rules_ai', 'Gatekeeper returned non-JSON; proceeding with local checks.', 'info')
-        );
-      }
-    } catch (err) {
-      const errMsg = formatErrorMessage(err);
-      steps.push(makeStep('rules_ai', `Model call unavailable: ${errMsg}`, 'error'));
-      return {
-        status: 'unavailable',
-        version: APP_VERSION,
-        model: UPDATE_MODEL_ID,
-        repository: `${GITHUB_OWNER}/${GITHUB_REPO}`,
-        bypassCreator: false,
-        rules: localEval.rules,
-        summary: `Could not reach ${UPDATE_MODEL_ID} through FreeRouter.`,
-        error: `FreeRouter could not execute ${UPDATE_MODEL_ID}: ${errMsg}. Add a healthy provider serving ${UPDATE_MODEL_ID} in Key Vault and retry.`,
-        steps,
-      };
-    }
-  }
 
   const octokit = new Octokit({ auth: githubToken });
   let defaultBranch = 'main';

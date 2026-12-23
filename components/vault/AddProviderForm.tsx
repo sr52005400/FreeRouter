@@ -2,13 +2,23 @@
 
 import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Code2, KeyRound, Plus } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  ExternalLink,
+  Globe,
+  KeyRound,
+  Loader2,
+  Plus,
+  Sparkles,
+} from 'lucide-react';
 import CodeAdapterEditor, { type CodeAdapterEditorHandle } from '../CodeAdapterEditor';
 import {
-  ALLOWED_CODE_PACKAGES,
   CODE_ADAPTER_TEMPLATES,
   CODE_PLACEHOLDERS,
 } from '@/lib/code-adapter-meta';
+import type { GroundedSource } from '@/lib/provider-adapter-generator';
 import { CURRENT_TOS_VERSION } from '@/lib/security';
 import { PROVIDER_TEMPLATES } from '@/lib/vault-helpers';
 import type { ProviderType, RateLimitUnit } from '@/lib/types';
@@ -18,7 +28,15 @@ interface AddProviderFormProps {
   label: string;
   baseUrl: string;
   apiKey: string;
+  providerDescription: string;
   adapterCode: string;
+  adapterGenerated: boolean;
+  adapterSummary: string | null;
+  adapterPackages: string[];
+  adapterSources: GroundedSource[];
+  adapterSuggestedModels: string[];
+  adapterExpanded: boolean;
+  generatingAdapter: boolean;
   manualModels: string;
   autoDiscover: boolean;
   customRateLimitEnabled: boolean;
@@ -33,7 +51,10 @@ interface AddProviderFormProps {
   onLabelChange: (val: string) => void;
   onBaseUrlChange: (val: string) => void;
   onApiKeyChange: (val: string) => void;
+  onProviderDescriptionChange: (val: string) => void;
   onAdapterCodeChange: (val: string) => void;
+  onToggleAdapterExpanded: () => void;
+  onGenerateAdapter: () => void;
   onManualModelsChange: (val: string) => void;
   onAutoDiscoverChange: (checked: boolean) => void;
   onCustomRateLimitEnabledChange: (checked: boolean) => void;
@@ -50,7 +71,15 @@ export default function AddProviderForm({
   label,
   baseUrl,
   apiKey,
+  providerDescription,
   adapterCode,
+  adapterGenerated,
+  adapterSummary,
+  adapterPackages,
+  adapterSources,
+  adapterSuggestedModels,
+  adapterExpanded,
+  generatingAdapter,
   manualModels,
   autoDiscover,
   customRateLimitEnabled,
@@ -65,7 +94,10 @@ export default function AddProviderForm({
   onLabelChange,
   onBaseUrlChange,
   onApiKeyChange,
+  onProviderDescriptionChange,
   onAdapterCodeChange,
+  onToggleAdapterExpanded,
+  onGenerateAdapter,
   onManualModelsChange,
   onAutoDiscoverChange,
   onCustomRateLimitEnabledChange,
@@ -88,7 +120,7 @@ export default function AddProviderForm({
           <div>
             <h2 className="text-base font-semibold text-slate-950">Add Provider</h2>
             <p className="text-xs text-slate-500">
-              Authenticated via Google · Choose OpenAI-compatible endpoint or NPM code adapter
+              Authenticated via Google · Choose OpenAI-compatible endpoint or describe any API provider
             </p>
           </div>
           <div
@@ -121,8 +153,8 @@ export default function AddProviderForm({
                   : 'text-slate-600 hover:text-slate-950'
               }`}
             >
-              <Code2 className="w-3.5 h-3.5" />
-              NPM Code Adapter
+              <Sparkles className="w-3.5 h-3.5" />
+              Custom Provider (AI Adapter)
             </button>
           </div>
         </div>
@@ -160,21 +192,22 @@ export default function AddProviderForm({
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-medium text-slate-500 mr-1">Templates:</span>
-            {CODE_ADAPTER_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                onClick={() => {
-                  onAdapterCodeChange(tpl.code);
-                  if (!label.trim()) onLabelChange(`${tpl.label} Adapter`);
-                }}
-                title={tpl.description}
-                className="px-2.5 py-1 text-xs font-medium rounded-lg border text-slate-700 bg-slate-50 border-slate-200/80 hover:bg-slate-100 transition-colors whitespace-nowrap cursor-pointer"
-              >
-                {tpl.label}
-              </button>
-            ))}
+            <span className="text-[11px] font-medium text-slate-500 mr-1">Quick examples:</span>
+            {['Anthropic Claude API', 'Mistral AI SDK', 'Cohere Chat v2 API', 'Google GenAI SDK'].map(
+              (example) => (
+                <button
+                  key={example}
+                  type="button"
+                  onClick={() => {
+                    onProviderDescriptionChange(example);
+                    if (!label.trim()) onLabelChange(example);
+                  }}
+                  className="px-2.5 py-1 text-xs font-medium rounded-lg border text-slate-700 bg-slate-50 border-slate-200/80 hover:bg-slate-100 transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  {example}
+                </button>
+              )
+            )}
           </div>
         )}
       </div>
@@ -191,7 +224,7 @@ export default function AddProviderForm({
             value={label}
             onChange={(e) => onLabelChange(e.target.value)}
             placeholder={
-              providerType === 'code' ? 'e.g. Gemini SDK Adapter' : 'e.g. Groq Primary Pool'
+              providerType === 'code' ? 'e.g. Anthropic Claude Adapter' : 'e.g. Groq Primary Pool'
             }
             className="w-full px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500 focus:bg-white transition-all"
           />
@@ -200,7 +233,7 @@ export default function AddProviderForm({
         <div className="space-y-1.5">
           <label htmlFor="provider-baseurl" className="block text-xs font-medium text-slate-700">
             {providerType === 'code'
-              ? 'Optional Base URL (injected as $baseUrl)'
+              ? 'Optional Base URL (auto-detected if blank)'
               : 'OpenAI-Compatible Base URL (HTTPS)'}
           </label>
           <input
@@ -221,7 +254,7 @@ export default function AddProviderForm({
         <div className="space-y-1.5">
           <label htmlFor="provider-apikey" className="block text-xs font-medium text-slate-700">
             {providerType === 'code'
-              ? 'API Key (optional, injected as $apiKey)'
+              ? 'API Key (optional, injected securely in RAM)'
               : 'API Key (Encrypted with AES-256-GCM)'}
           </label>
           <input
@@ -239,18 +272,18 @@ export default function AddProviderForm({
         <div className="space-y-1.5">
           <label htmlFor="provider-models" className="block text-xs font-medium text-slate-700">
             {providerType === 'code'
-              ? 'Supported Model IDs (required, comma-separated)'
+              ? 'Supported Model IDs (optional — auto-suggested)'
               : 'Additional Model IDs (optional, comma-separated)'}
           </label>
           <input
             id="provider-models"
             type="text"
-            required={providerType === 'code'}
+            required={providerType === 'code' && adapterGenerated && adapterSuggestedModels.length === 0}
             value={manualModels}
             onChange={(e) => onManualModelsChange(e.target.value)}
             placeholder={
               providerType === 'code'
-                ? 'gemini-2.5-flash, gemini-2.5-pro'
+                ? 'e.g. claude-sonnet-4-5, mistral-large-latest'
                 : 'gpt-4o, llama-3.3-70b-versatile'
             }
             className="w-full px-3.5 py-2 text-sm font-mono bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500 focus:bg-white transition-all"
@@ -258,51 +291,193 @@ export default function AddProviderForm({
         </div>
 
         {providerType === 'code' && (
-          <div className="md:col-span-2 space-y-3 bg-slate-50/80 border border-slate-200/80 rounded-xl p-4">
+          <div className="md:col-span-2 space-y-4 bg-slate-50/80 border border-slate-200/80 rounded-xl p-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <span
-                id="provider-adapter-code-label"
-                className="block text-xs font-semibold text-slate-900"
-              >
-                NPM Adapter Code (encrypted with AES-256-GCM at rest)
-              </span>
-              <span className="text-[11px] font-mono text-slate-500">
-                Allowed packages: {ALLOWED_CODE_PACKAGES.join(', ')}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-slate-500 mr-0.5">Insert placeholder:</span>
-              {CODE_PLACEHOLDERS.map((ph) => (
-                <button
-                  key={ph.name}
-                  type="button"
-                  onClick={() => onInsertPlaceholder(ph.name)}
-                  title={`${ph.description} — e.g. ${ph.example}`}
-                  className="px-2 py-0.5 text-[11px] font-mono text-blue-700 bg-white border border-blue-200/80 rounded-md hover:bg-blue-50 transition-colors cursor-pointer"
+              <div>
+                <label
+                  htmlFor="provider-ai-description"
+                  className="block text-xs font-semibold text-slate-900"
                 >
-                  {ph.name}
-                </button>
-              ))}
+                  Which API provider is this?
+                </label>
+                <p className="text-[11px] text-slate-500">
+                  No coding required — Gemini searches the web for the provider&apos;s official SDK
+                  and builds the adapter automatically using any needed NPM modules.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-emerald-700 shrink-0">
+                <Globe className="w-3.5 h-3.5" />
+                Web Search · All NPM packages
+              </span>
             </div>
 
-            <CodeAdapterEditor
-              ref={codeEditorRef}
-              id="provider-adapter-code"
-              labelledBy="provider-adapter-code-label"
-              value={adapterCode}
-              onChange={onAdapterCodeChange}
-              height={280}
-              ariaLabel="NPM adapter code editor"
-            />
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <input
+                id="provider-ai-description"
+                type="text"
+                value={providerDescription}
+                onChange={(e) => onProviderDescriptionChange(e.target.value)}
+                placeholder="e.g. Anthropic Claude Messages API, Cohere Chat v2, Replicate, or paste docs URL..."
+                className="flex-1 px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-500 transition-all"
+              />
+              <button
+                type="button"
+                onClick={onGenerateAdapter}
+                disabled={generatingAdapter || providerDescription.trim().length < 2}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-slate-950 rounded-xl hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {generatingAdapter ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Searching &amp; Building...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {adapterGenerated ? 'Regenerate Adapter' : 'Generate Adapter'}
+                  </>
+                )}
+              </button>
+            </div>
 
-            <p className="text-[11px] text-slate-500 leading-relaxed">
-              Return a plain string, OpenAI chat completion JSON, an async iterable stream, or a{' '}
-              <code className="font-mono text-slate-700">Response</code> from{' '}
-              <code className="font-mono text-slate-700">$fetch</code>. Code runs in a restricted
-              sandbox with no access to <code className="font-mono text-slate-700">process</code>,
-              filesystem, or arbitrary packages.
-            </p>
+            {adapterGenerated && (
+              <div className="bg-white border border-slate-200/90 rounded-xl p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-emerald-800">
+                    Adapter ready &amp; validated
+                  </span>
+                  <span className="text-[11px] font-mono text-slate-500">
+                    NPM modules:{' '}
+                    {adapterPackages.length > 0 ? adapterPackages.join(', ') : 'Built-in $fetch'}
+                  </span>
+                </div>
+                {adapterSummary && (
+                  <p className="text-xs text-slate-600 leading-relaxed">{adapterSummary}</p>
+                )}
+                {adapterSuggestedModels.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-slate-500">Suggested models:</span>
+                    {adapterSuggestedModels.slice(0, 6).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => {
+                          const existing = manualModels
+                            .split(/[\n,]+/)
+                            .map((s) => s.trim())
+                            .filter(Boolean);
+                          if (!existing.includes(m)) {
+                            onManualModelsChange([...existing, m].join(', '));
+                          }
+                        }}
+                        className="px-2 py-0.5 text-[11px] font-mono text-blue-700 bg-blue-50 border border-blue-200/70 rounded-md hover:bg-blue-100 transition-colors cursor-pointer"
+                      >
+                        + {m}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {adapterSources.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <span className="text-[11px] text-slate-500">Web sources:</span>
+                    {adapterSources.slice(0, 4).map((src) => (
+                      <a
+                        key={src.url}
+                        href={src.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:text-blue-800 underline underline-offset-2"
+                      >
+                        {src.title || new URL(src.url).hostname}
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="pt-1 border-t border-slate-200/70">
+              <button
+                type="button"
+                onClick={onToggleAdapterExpanded}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-950 transition-colors cursor-pointer"
+              >
+                <Code2 className="w-3.5 h-3.5" />
+                {adapterExpanded
+                  ? 'Hide generated JavaScript code'
+                  : 'Advanced: View or edit generated JavaScript code'}
+                {adapterExpanded ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+
+              <AnimatePresence initial={false}>
+                {adapterExpanded && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.2 }}
+                    className="overflow-hidden pt-3 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-medium text-slate-500 mr-1">
+                        Starter templates:
+                      </span>
+                      {CODE_ADAPTER_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          onClick={() => {
+                            onAdapterCodeChange(tpl.code);
+                            if (!label.trim()) onLabelChange(`${tpl.label} Adapter`);
+                          }}
+                          title={tpl.description}
+                          className="px-2 py-0.5 text-[11px] font-medium rounded-md border text-slate-700 bg-white border-slate-200 hover:bg-slate-100 transition-colors cursor-pointer"
+                        >
+                          {tpl.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] text-slate-500 mr-0.5">Insert placeholder:</span>
+                      {CODE_PLACEHOLDERS.map((ph) => (
+                        <button
+                          key={ph.name}
+                          type="button"
+                          onClick={() => onInsertPlaceholder(ph.name)}
+                          title={`${ph.description} — e.g. ${ph.example}`}
+                          className="px-2 py-0.5 text-[11px] font-mono text-blue-700 bg-white border border-blue-200/80 rounded-md hover:bg-blue-50 transition-colors cursor-pointer"
+                        >
+                          {ph.name}
+                        </button>
+                      ))}
+                    </div>
+
+                    <CodeAdapterEditor
+                      ref={codeEditorRef}
+                      id="provider-adapter-code"
+                      ariaLabel="Custom adapter JavaScript editor"
+                      value={adapterCode}
+                      onChange={onAdapterCodeChange}
+                      height={260}
+                    />
+
+                    <p className="text-[11px] text-slate-500 leading-relaxed">
+                      Any valid NPM registry package can be imported (installed automatically in an
+                      isolated server cache on first run). Return a string, OpenAI chat JSON, an
+                      async iterable stream, or a{' '}
+                      <code className="font-mono text-slate-700">Response</code> from{' '}
+                      <code className="font-mono text-slate-700">$fetch</code>.
+                    </p>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
         )}
 
@@ -418,11 +593,15 @@ export default function AddProviderForm({
             <motion.button
               type="submit"
               whileTap={{ scale: 0.98 }}
-              disabled={submitting || !tosAccepted}
+              disabled={submitting || generatingAdapter || !tosAccepted}
               className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 disabled:opacity-50 shadow-[0_6px_16px_-6px_rgba(37,99,235,0.65)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
-              {submitting ? 'Encrypting & Validating...' : 'Encrypt & Save Provider'}
+              {submitting
+                ? 'Encrypting & Validating...'
+                : generatingAdapter
+                  ? 'Generating Adapter...'
+                  : 'Encrypt & Save Provider'}
             </motion.button>
           </div>
           <p className="text-[11px] text-slate-500 leading-relaxed">

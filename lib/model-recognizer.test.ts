@@ -9,7 +9,7 @@ import {
 
 test('parseModelId normalizes vendor prefixes, routing tags, dates, Ollama sizes, and compact names', () => {
   const claude = parseModelId('anthropic/claude-3-5-sonnet-20241022:free');
-  assert.equal(claude.canonicalId, 'anthropic/claude-3.5-sonnet');
+  assert.equal(claude.normalizedSlug, 'claude-3.5-sonnet');
   assert.equal(claude.vendor, 'Anthropic');
   assert.deepEqual(claude.routingTags, ['free']);
   assert.equal(claude.versionStamp, '20241022');
@@ -17,10 +17,11 @@ test('parseModelId normalizes vendor prefixes, routing tags, dates, Ollama sizes
   assert.equal(claude.tier, 'flagship');
 
   const compactClaude = parseModelId('claude35sonnet');
-  assert.equal(compactClaude.canonicalId, 'anthropic/claude-3.5-sonnet');
+  assert.equal(compactClaude.normalizedSlug, 'claude-3.5-sonnet');
+  assert.equal(compactClaude.vendor, 'Anthropic');
 
   const llama = parseModelId('accounts/fireworks/models/llama-v3p3-70b-instruct-fp8');
-  assert.equal(llama.canonicalId, 'meta-llama/llama-3.3-70b-instruct');
+  assert.equal(llama.normalizedSlug, 'llama-3.3-70b-instruct');
   assert.equal(llama.quantization, 'fp8');
   assert.equal(llama.vendor, 'Meta');
 
@@ -38,18 +39,18 @@ test('parseModelId normalizes vendor prefixes, routing tags, dates, Ollama sizes
 test('matchModelUnified bridges provider/model and bare model APIs without wildcard passthrough', () => {
   const bareOpenAiCatalog = ['gpt-4o', 'gpt-4o-mini', 'o3-mini', 'text-embedding-3-small'];
 
-  // Requesting with provider/ prefix matches bare upstream ID without passthrough
+  // Requesting with provider/ prefix matches bare upstream ID via normalized slug without canonical resolver
   const prefixedReq = matchModelUnified('openai/gpt-4o', bareOpenAiCatalog);
   assert.equal(prefixedReq.matched, true);
   assert.equal(prefixedReq.upstreamModelId, 'gpt-4o');
-  assert.equal(prefixedReq.score, 95);
+  assert.equal(prefixedReq.score, 93);
 
-  // Requesting bare ID against prefixed OpenRouter-style catalog also resolves cleanly
+  // Requesting bare ID against prefixed catalog also resolves cleanly via normalized slug
   const openRouterCatalog = ['openai/gpt-4o', 'anthropic/claude-3.5-sonnet'];
   const bareReq = matchModelUnified('gpt-4o', openRouterCatalog);
   assert.equal(bareReq.matched, true);
   assert.equal(bareReq.upstreamModelId, 'openai/gpt-4o');
-  assert.equal(bareReq.score, 95);
+  assert.equal(bareReq.score, 93);
 });
 
 test('matchModelUnified ranks the most similar compatible model like a search engine', () => {
@@ -65,10 +66,10 @@ test('matchModelUnified ranks the most similar compatible model like a search en
   assert.equal(exact.score, 100);
   assert.equal(exact.upstreamModelId, 'llama-3.3-70b-versatile');
 
-  const canonical = matchModelUnified('meta-llama/llama-3.3-70b-instruct:free', groqModels);
-  assert.equal(canonical.matched, true);
-  assert.equal(canonical.score, 95);
-  assert.equal(canonical.upstreamModelId, 'llama-3.3-70b-versatile');
+  const coreMatch = matchModelUnified('meta-llama/llama-3.3-70b-instruct:free', groqModels);
+  assert.equal(coreMatch.matched, true);
+  assert.equal(coreMatch.score, 91);
+  assert.equal(coreMatch.upstreamModelId, 'llama-3.3-70b-versatile');
 
   // Arbitrary flagship chat ID ranks flagship llama-3.3-70b-versatile ahead of 8b, and excludes whisper/guard
   const arbitraryFlagship = matchModelUnified('anthropic/claude-3.5-sonnet', groqModels);
@@ -146,23 +147,23 @@ test('unified search strictly isolates chat, audio, image, moderation, and embed
   assert.deepEqual(fluxParsed.capabilities, ['image']);
 });
 
-test('model recognizer handles generic OpenAI-compatible API IDs without OpenRouter vendor/model assumptions', () => {
+test('model recognizer handles generic OpenAI-compatible API IDs without vendor-prefixed canonical IDs', () => {
   const geminiCompat = parseModelId('models/gemini-2.5-flash');
   assert.equal(geminiCompat.vendor, 'Google');
-  assert.equal(geminiCompat.canonicalId, 'google/gemini-2.5-flash');
   assert.equal(geminiCompat.normalizedSlug, 'gemini-2.5-flash');
+  assert.equal('canonicalId' in geminiCompat, false);
 
   const hfModel = parseModelId('hf:Qwen/Qwen2.5-72B-Instruct');
-  assert.equal(hfModel.canonicalId, 'qwen/qwen-2.5-72b-instruct');
+  assert.equal(hfModel.normalizedSlug, 'qwen-2.5-72b-instruct');
   assert.equal(hfModel.vendor, 'Qwen');
 
   const bedrockClaude = parseModelId('anthropic.claude-3-5-sonnet-20241022-v2:0');
-  assert.equal(bedrockClaude.canonicalId, 'anthropic/claude-3.5-sonnet');
+  assert.equal(bedrockClaude.normalizedSlug, 'claude-3.5-sonnet');
   assert.equal(bedrockClaude.vendor, 'Anthropic');
 
   const customBare = parseModelId('local-custom-assistant');
   assert.equal(customBare.vendor, 'Custom');
-  assert.equal(customBare.canonicalId, 'local-custom-assistant');
+  assert.equal(customBare.normalizedSlug, 'local-custom-assistant');
 
   // Smart string similarity matches typo/close bare IDs cleanly
   const closeMatch = matchModelUnified('nova-14b-instruct', ['nova-14b-chat', 'llama-3.1-8b-instant']);

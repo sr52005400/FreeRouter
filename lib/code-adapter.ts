@@ -1,12 +1,20 @@
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import ModuleApi from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import vm from 'node:vm';
 import {
-  ALLOWED_CODE_PACKAGES,
   CODE_ADAPTER_TEMPLATES,
   CODE_DEFAULT_BASE_URL,
   CODE_PLACEHOLDERS,
   MAX_CODE_ADAPTER_BYTES,
+  SUGGESTED_CODE_PACKAGES,
   analyzeCodeAdapterSource,
-  type AllowedCodePackage,
+  getBaseNpmPackageName,
+  isValidNpmPackageSpecifier,
   type CodeAdapterTemplate,
   type CodePlaceholderDoc,
   type ProviderType,
@@ -15,21 +23,26 @@ import { redactSensitiveTokens, containsControlChars } from './security';
 import { assertSafeOutboundUrl } from './url-safety';
 
 export {
-  ALLOWED_CODE_PACKAGES,
   CODE_ADAPTER_TEMPLATES,
   CODE_DEFAULT_BASE_URL,
   CODE_PLACEHOLDERS,
   MAX_CODE_ADAPTER_BYTES,
-  type AllowedCodePackage,
+  SUGGESTED_CODE_PACKAGES,
+  getBaseNpmPackageName,
+  isValidNpmPackageSpecifier,
   type CodeAdapterTemplate,
   type CodePlaceholderDoc,
   type ProviderType,
 };
 
+const execFileAsync = promisify(execFile);
+
 export const CODE_EXECUTION_TIMEOUT_MS = 120_000;
 export const CODE_NO_KEY_SENTINEL = '__FREEROUTER_CODE_NO_KEY__';
+const NPM_INSTALL_TIMEOUT_MS = 90_000;
+const NPM_CACHE_DIR = path.join(os.tmpdir(), 'freerouter-npm-cache');
 
-const ALLOWED_PACKAGE_SET = new Set<string>(ALLOWED_CODE_PACKAGES);
+const inFlightInstalls = new Map<string, Promise<void>>();
 
 export interface CodeValidationResult {
   ok: true;
@@ -187,26 +200,145 @@ export function buildCodePlaceholderContext(params: {
   };
 }
 
-async function loadAllowedModules(packages: string[]): Promise<Record<string, unknown>> {
-  const loaded: Record<string, unknown> = {};
-  for (const pkg of packages) {
-    switch (pkg) {
-      case '@google/genai':
-        loaded[pkg] = await import('@google/genai');
-        break;
-      case '@ai-sdk/openai':
-        loaded[pkg] = await import('@ai-sdk/openai');
-        break;
-      case 'ai':
-        loaded[pkg] = await import('ai');
-        break;
-      case 'zod':
-        loaded[pkg] = await import('zod');
-        break;
-      default:
-        throw new Error(`Disallowed package requested: ${pkg}`);
+function ensureNpmCacheDir(): void {
+  if (!existsSync(NPM_CACHE_DIR)) {
+    mkdirSync(NPM_CACHE_DIR, { recursive: true });
+  }
+  const pkgJsonPath = path.join(NPM_CACHE_DIR, 'package.json');
+  if (!existsSync(pkgJsonPath)) {
+    writeFileSync(
+      pkgJsonPath,
+      JSON.stringify({ name: 'freerouter-npm-cache', private: true, version: '1.0.0' }, null, 2),
+      'utf8'
+    );
+  }
+}
+
+async function tryRequireOrImport(
+  pkg: string,
+  req: NodeRequire
+): Promise<{ found: true; mod: unknown } | { found: false }> {
+  try {
+    return { found: true, mod: req(pkg) };
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code;
+    if (code === 'MODULE_NOT_FOUND' || code === 'ERR_MODULE_NOT_FOUND') {
+      return { found: false };
+    }
+    if (code === 'ERR_REQUIRE_ESM' || code === 'ERR_REQUIRE_ASYNC_MODULE') {
+      const resolved = req.resolve(pkg);
+      const fileUrl = pathToFileURL(resolved).href;
+      const mod = await import(/* webpackIgnore: true */ fileUrl);
+      return { found: true, mod };
+    }
+    // Some ESM-only packages fail inside createRequire without the exact code; try direct resolve+import
+    try {
+      const resolved = req.resolve(pkg);
+      const fileUrl = pathToFileURL(resolved).href;
+      const mod = await import(/* webpackIgnore: true */ fileUrl);
+      return { found: true, mod };
+    } catch {
+      throw err;
     }
   }
+}
+
+async function installNpmPackageInCache(basePkg: string): Promise<void> {
+  const check = isValidNpmPackageSpecifier(basePkg);
+  if (!check.ok) {
+    throw new Error(check.error);
+  }
+
+  const existing = inFlightInstalls.get(check.basePkg);
+  if (existing) {
+    return existing;
+  }
+
+  const installPromise = (async () => {
+    ensureNpmCacheDir();
+    try {
+      await execFileAsync(
+        'npm',
+        [
+          'install',
+          '--prefix',
+          NPM_CACHE_DIR,
+          '--no-save',
+          '--no-audit',
+          '--no-fund',
+          '--omit=dev',
+          '--ignore-scripts',
+          check.basePkg,
+        ],
+        {
+          timeout: NPM_INSTALL_TIMEOUT_MS,
+          maxBuffer: 4 * 1024 * 1024,
+        }
+      );
+    } catch (npmErr) {
+      const errCode = (npmErr as NodeJS.ErrnoException | undefined)?.code;
+      if (errCode === 'ENOENT') {
+        // Fallback to bun if npm is unavailable in the container
+        await execFileAsync(
+          'bun',
+          ['add', '--cwd', NPM_CACHE_DIR, '--ignore-scripts', check.basePkg],
+          {
+            timeout: NPM_INSTALL_TIMEOUT_MS,
+            maxBuffer: 4 * 1024 * 1024,
+          }
+        );
+        return;
+      }
+      const message = npmErr instanceof Error ? npmErr.message : 'Package install failed.';
+      throw new Error(`Failed to install NPM package "${check.basePkg}": ${message.slice(0, 240)}`);
+    }
+  })().finally(() => {
+    inFlightInstalls.delete(check.basePkg);
+  });
+
+  inFlightInstalls.set(check.basePkg, installPromise);
+  return installPromise;
+}
+
+async function loadNpmModules(packages: string[]): Promise<Record<string, unknown>> {
+  const loaded: Record<string, unknown> = {};
+  if (packages.length === 0) return loaded;
+
+  const makeRequire = ModuleApi.createRequire.bind(ModuleApi);
+  const hostRequire = makeRequire(path.join(process.cwd(), 'package.json'));
+
+  for (const pkg of packages) {
+    const check = isValidNpmPackageSpecifier(pkg);
+    if (!check.ok) {
+      throw new Error(check.error);
+    }
+
+    // 1. Try pre-installed packages from the host app first (fast path)
+    const hostResult = await tryRequireOrImport(check.pkg, hostRequire);
+    if (hostResult.found) {
+      loaded[check.pkg] = hostResult.mod;
+      continue;
+    }
+
+    // 2. Try previously cached runtime installs
+    ensureNpmCacheDir();
+    const cacheRequire = makeRequire(path.join(NPM_CACHE_DIR, 'package.json'));
+    const cacheResult = await tryRequireOrImport(check.pkg, cacheRequire);
+    if (cacheResult.found) {
+      loaded[check.pkg] = cacheResult.mod;
+      continue;
+    }
+
+    // 3. Dynamically install from the NPM registry (no shell, scripts disabled)
+    await installNpmPackageInCache(check.basePkg);
+    const freshCacheRequire = makeRequire(path.join(NPM_CACHE_DIR, 'package.json'));
+    const installedResult = await tryRequireOrImport(check.pkg, freshCacheRequire);
+    if (!installedResult.found) {
+      throw new Error(`NPM package "${check.pkg}" was installed but could not be resolved.`);
+    }
+    loaded[check.pkg] = installedResult.mod;
+  }
+
   return loaded;
 }
 
@@ -452,7 +584,7 @@ export async function executeCodeAdapterToResponse(params: {
     throw new Error(analysis.issues[0]?.message ?? 'Invalid adapter code.');
   }
 
-  const loadedModules = await loadAllowedModules(analysis.packages);
+  const loadedModules = await loadNpmModules(analysis.packages);
   const safeFetch = params.customFetch ?? createSsrfSafeFetch(params.clientSignal);
   const placeholders = buildCodePlaceholderContext({
     model: params.model,
@@ -462,13 +594,23 @@ export async function executeCodeAdapterToResponse(params: {
     safeFetch,
   });
 
+  const safeConsole = {
+    log: () => {},
+    info: () => {},
+    warn: () => {},
+    error: () => {},
+    debug: () => {},
+  };
+
   const sandbox = Object.assign(Object.create(null), placeholders, {
     __require: (pkg: string) => {
-      if (!ALLOWED_PACKAGE_SET.has(pkg) || !(pkg in loadedModules)) {
-        throw new Error(`Package "${pkg}" is not allowed.`);
+      if (!(pkg in loadedModules)) {
+        throw new Error(`Package "${pkg}" was not preloaded.`);
       }
       return loadedModules[pkg];
     },
+    fetch: safeFetch,
+    console: safeConsole,
     JSON,
     Math,
     Date,
@@ -481,18 +623,33 @@ export async function executeCodeAdapterToResponse(params: {
     URL,
     URLSearchParams,
     Headers,
+    Response,
+    Request,
+    Blob,
+    FormData,
+    ReadableStream,
+    TransformStream,
     TextEncoder,
     TextDecoder,
     AbortController,
     AbortSignal,
+    Uint8Array,
+    ArrayBuffer,
+    DataView,
+    structuredClone,
     Map,
     Set,
+    Symbol,
     Error,
+    TypeError,
+    RangeError,
     Promise,
     encodeURIComponent,
     decodeURIComponent,
     btoa,
     atob,
+    setTimeout,
+    clearTimeout,
   });
 
   const context = vm.createContext(sandbox, {

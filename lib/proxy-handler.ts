@@ -44,6 +44,15 @@ import {
   readResponseTextLimited,
   sanitizeUpstreamError,
 } from './security';
+import {
+  buildChatCompletionFromToolFallback,
+  buildChatSseStreamFromCompletion,
+  buildToolCallFallbackPayload,
+  extractAssistantTextFromChatJson,
+  extractFunctionTools,
+  parseToolCallFallbackDecision,
+  shouldTriggerToolCallFallback,
+} from './tool-call-fallback';
 import { assertSafeOutboundUrl, buildUpstreamEndpoint } from './url-safety';
 
 export { PUBLIC_PROXY_CORS_HEADERS, createCorsPreflightResponse, type ProxyProtocolMode };
@@ -158,11 +167,11 @@ export async function handleOpenAiPassthrough(
     const parsedModel = parseModelId(requestedModel);
     return replyError(
       404,
-      `No healthy upstream provider found for model "${requestedModel}" (canonical: ${parsedModel.canonicalId}). Add a compatible API key and Base URL in Key Vault.`,
+      `No healthy upstream provider found for model "${requestedModel}". Add a compatible API key and Base URL in Key Vault.`,
       'no_healthy_provider',
       {
         parsed_model: {
-          canonical_id: parsedModel.canonicalId,
+          normalized_slug: parsedModel.normalizedSlug,
           vendor: parsedModel.vendor,
           family: parsedModel.family,
           modality: parsedModel.modality,
@@ -270,15 +279,16 @@ export async function handleOpenAiPassthrough(
       }
       let upstreamRes = attempt.response;
       activeCleanup = attempt.cleanupAbort;
+      let usedToolCallFallback = false;
 
-      // If upstream returned non-retryable 4xx, try model fallback or parameter repair
-      if (!isCodeProvider && !upstreamRes.ok && !isRetryableHealthStatus(upstreamRes.status)) {
+      // If upstream returned non-retryable 4xx, try model fallback, JSON-schema tool-call fallback, or parameter repair
+      if (!upstreamRes.ok && !isRetryableHealthStatus(upstreamRes.status)) {
         const errRead1 = await readResponseTextLimited(upstreamRes, MAX_UPSTREAM_ERROR_BYTES);
         let errContent = errRead1.ok ? errRead1.text : `Upstream returned HTTP ${upstreamRes.status}.`;
         activeCleanup();
         activeCleanup = null;
 
-        if (isModelNotFoundError(upstreamRes.status, errContent)) {
+        if (!isCodeProvider && isModelNotFoundError(upstreamRes.status, errContent)) {
           const preRankedAlt = candidate.match.topAlternatives.find(
             (alt) => alt.modelId !== effectiveModel
           );
@@ -315,7 +325,81 @@ export async function handleOpenAiPassthrough(
           }
         }
 
-        if (!upstreamRes.ok && !isRetryableHealthStatus(upstreamRes.status)) {
+        // Fallback for HTTP 400 on tool/function calling: internally run JSON schema with output + function_call (enum + "skip")
+        if (
+          !upstreamRes.ok &&
+          upstreamRes.status === 400 &&
+          protocol !== 'embeddings' &&
+          shouldTriggerToolCallFallback(upstreamRes.status, upstreamPayload, errContent)
+        ) {
+          const fallbackTools = extractFunctionTools(upstreamPayload);
+          const allowedToolNames = fallbackTools.map((t) => t.name);
+
+          const executeFallbackMode = async (mode: 'json_schema' | 'json_object') => {
+            const fbPayload = buildToolCallFallbackPayload(upstreamPayload, fallbackTools, mode);
+            if (isCodeProvider && adapterCode) {
+              const fbRes = await executeCodeAdapterToResponse({
+                code: adapterCode,
+                apiKey: apiKey!,
+                baseUrl: safeBaseUrl,
+                model: effectiveModel,
+                body: fbPayload,
+                endpointPath: upstreamEndpointPath,
+                isStreaming: false,
+                clientSignal: req.signal,
+              });
+              return { response: fbRes, cleanupAbort: () => {} };
+            }
+            return sendUpstreamRequest(
+              upstreamUrl,
+              apiKey!,
+              fbPayload,
+              connectTimeoutMs,
+              req.signal
+            );
+          };
+
+          let fbAttempt = await executeFallbackMode('json_schema');
+          let fbRes = fbAttempt.response;
+          if (!fbRes.ok && fbRes.status === 400) {
+            fbAttempt.cleanupAbort();
+            fbAttempt = await executeFallbackMode('json_object');
+            fbRes = fbAttempt.response;
+          }
+
+          if (fbRes.ok) {
+            const fbBodyRead = await readResponseTextLimited(fbRes, MAX_UPSTREAM_JSON_BYTES);
+            fbAttempt.cleanupAbort();
+            if (fbBodyRead.ok) {
+              try {
+                const fbJson = JSON.parse(fbBodyRead.text) as Record<string, unknown>;
+                const assistantText = extractAssistantTextFromChatJson(fbJson);
+                const decision = parseToolCallFallbackDecision(assistantText, allowedToolNames);
+                const syntheticCompletion = buildChatCompletionFromToolFallback(
+                  decision,
+                  effectiveModel,
+                  fbJson
+                );
+                usedToolCallFallback = true;
+                upstreamRes = new Response(JSON.stringify(syntheticCompletion), {
+                  status: 200,
+                  headers: { 'Content-Type': 'application/json; charset=utf-8' },
+                });
+                activeCleanup = () => {};
+              } catch {
+                // fall through to normal error handling if fallback JSON was malformed
+              }
+            }
+          } else {
+            const fbErrRead = await readResponseTextLimited(fbRes, MAX_UPSTREAM_ERROR_BYTES);
+            fbAttempt.cleanupAbort();
+            if (fbErrRead.ok) {
+              errContent = fbErrRead.text;
+            }
+          }
+        }
+
+        if (!isCodeProvider && !upstreamRes.ok && !isRetryableHealthStatus(upstreamRes.status)) {
           const repair = stripUnsupportedParamsFromError(upstreamPayload, errContent);
           if (repair) {
             upstreamPayload = repair.repairedPayload;
@@ -432,6 +516,39 @@ export async function handleOpenAiPassthrough(
         latencyMs: ttfbMs,
         rateHeaders,
       });
+      if (usedToolCallFallback) {
+        responseHeaders['X-FreeRouter-Tool-Fallback'] = 'json-schema';
+      }
+
+      if (isStreaming && usedToolCallFallback) {
+        const fbJsonRead = await readResponseTextLimited(upstreamRes, MAX_UPSTREAM_JSON_BYTES);
+        activeCleanup?.();
+        if (!fbJsonRead.ok) {
+          return replyError(502, fbJsonRead.error, 'upstream_response_too_large');
+        }
+        let parsedFb: Record<string, unknown>;
+        try {
+          parsedFb = JSON.parse(fbJsonRead.text) as Record<string, unknown>;
+        } catch {
+          return replyError(502, 'Upstream returned malformed JSON.', 'invalid_upstream_json');
+        }
+        const syntheticSse = buildChatSseStreamFromCompletion(parsedFb);
+        responseHeaders['Content-Type'] = 'text/event-stream; charset=utf-8';
+        responseHeaders['Cache-Control'] = 'no-cache, no-transform';
+        responseHeaders['X-Accel-Buffering'] = 'no';
+
+        const translatedStream =
+          protocol === 'anthropic'
+            ? createChatSseToAnthropicSseStream(syntheticSse, effectiveModel)
+            : protocol === 'responses'
+              ? createChatSseToResponsesSseStream(syntheticSse, effectiveModel, body)
+              : syntheticSse;
+
+        return new NextResponse(translatedStream, {
+          status: 200,
+          headers: responseHeaders,
+        });
+      }
 
       if (isStreaming && upstreamRes.body) {
         responseHeaders['Content-Type'] = 'text/event-stream; charset=utf-8';

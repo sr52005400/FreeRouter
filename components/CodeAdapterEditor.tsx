@@ -22,9 +22,9 @@ import {
   Sun,
 } from 'lucide-react';
 import {
-  ALLOWED_CODE_PACKAGES,
   CODE_PLACEHOLDERS,
   MAX_CODE_ADAPTER_BYTES,
+  SUGGESTED_CODE_PACKAGES,
   analyzeCodeAdapterSource,
 } from '@/lib/code-adapter-meta';
 
@@ -180,8 +180,8 @@ function configureMonaco(monaco: MonacoInstance) {
   jsDefaults.setDiagnosticsOptions({
     noSemanticValidation: false,
     noSyntaxValidation: false,
-    // Allow top-level `return` (1108) and top-level `await` (1375, 1378) inside adapter snippets
-    diagnosticCodesToIgnore: [1108, 1375, 1378],
+    // Allow top-level `return` (1108), top-level `await` (1375, 1378), and any external NPM module (2307)
+    diagnosticCodesToIgnore: [1108, 1375, 1378, 2307],
   });
   jsDefaults.setCompilerOptions({
     target: monaco.languages.typescript.ScriptTarget.ES2022,
@@ -214,7 +214,7 @@ function configureMonaco(monaco: MonacoInstance) {
         endColumn: word.endColumn,
       };
 
-      // Suggest allowed NPM packages inside import ... from '...' or require('...')
+      // Suggest popular NPM packages inside import ... from '...' or require('...') (all NPM packages are permitted)
       if (/\b(?:from|require\s*\()\s*['"][^'"]*$/.test(linePrefix)) {
         const quoteIdx = Math.max(linePrefix.lastIndexOf("'"), linePrefix.lastIndexOf('"'));
         const pkgRange = {
@@ -224,11 +224,11 @@ function configureMonaco(monaco: MonacoInstance) {
           endColumn: position.column,
         };
         return {
-          suggestions: ALLOWED_CODE_PACKAGES.map((pkg) => ({
+          suggestions: SUGGESTED_CODE_PACKAGES.map((pkg) => ({
             label: pkg,
             kind: monaco.languages.CompletionItemKind.Module,
-            detail: 'Allowed NPM package',
-            documentation: `Pre-installed sandboxed package: ${pkg}`,
+            detail: 'NPM package (all registry packages supported)',
+            documentation: `Popular NPM package: ${pkg}. Any valid NPM registry package can be imported.`,
             insertText: pkg,
             range: pkgRange,
           })),

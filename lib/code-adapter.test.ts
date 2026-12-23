@@ -14,6 +14,8 @@ import {
   CODE_ADAPTER_TEMPLATES,
   MAX_CODE_ADAPTER_BYTES,
   analyzeCodeAdapterSource,
+  getBaseNpmPackageName,
+  isValidNpmPackageSpecifier,
 } from './code-adapter-meta';
 import { resetMemoryStoreForTests } from './db';
 import type { VerifiedUser } from './firebase-admin';
@@ -37,11 +39,37 @@ test('validateCodeAdapterSource accepts allowed NPM imports and rejects unsafe p
     assert.deepEqual(validGenAi.packages, ['@google/genai']);
   }
 
+  const validAnthropic = validateCodeAdapterSource(`
+    import Anthropic from '@anthropic-ai/sdk';
+    const client = new Anthropic({ apiKey: $apiKey });
+    return $input;
+  `);
+  assert.equal(validAnthropic.ok, true);
+  if (validAnthropic.ok) {
+    assert.deepEqual(validAnthropic.packages, ['@anthropic-ai/sdk']);
+  }
+
+  const validAxios = validateCodeAdapterSource(`import axios from 'axios'; return axios.get('https://example.com');`);
+  assert.equal(validAxios.ok, true);
+  if (validAxios.ok) {
+    assert.deepEqual(validAxios.packages, ['axios']);
+  }
+
   const blockedFs = validateCodeAdapterSource(`import fs from 'node:fs'; return fs.readFileSync('/etc/passwd');`);
   assert.equal(blockedFs.ok, false);
 
-  const blockedPkg = validateCodeAdapterSource(`import axios from 'axios'; return axios.get('https://example.com');`);
-  assert.equal(blockedPkg.ok, false);
+  const blockedBareFs = validateCodeAdapterSource(`import fs from 'fs'; return fs.readFileSync('/etc/passwd');`);
+  assert.equal(blockedBareFs.ok, false);
+
+  const blockedRelative = validateCodeAdapterSource(`import secret from '../lib/crypto'; return secret;`);
+  assert.equal(blockedRelative.ok, false);
+
+  assert.equal(getBaseNpmPackageName('@scope/pkg/sub/path'), '@scope/pkg');
+  assert.equal(getBaseNpmPackageName('lodash/camelCase'), 'lodash');
+  assert.equal(isValidNpmPackageSpecifier('openai/helpers').ok, true);
+  assert.equal(isValidNpmPackageSpecifier('node:path').ok, false);
+  assert.equal(isValidNpmPackageSpecifier('child_process').ok, false);
+  assert.equal(isValidNpmPackageSpecifier('./local-file').ok, false);
 
   const blockedProcess = validateCodeAdapterSource(`return process.env.FREEROUTER_AES_KEY;`);
   assert.equal(blockedProcess.ok, false);
@@ -230,20 +258,31 @@ test('analyzeCodeAdapterSource reports exact line/column diagnostics for Monaco 
     assert.equal(res.issues.length, 0);
   }
 
-  const badImport = analyzeCodeAdapterSource(
+  const anyNpmOk = analyzeCodeAdapterSource(
     `\nimport axios from 'axios';\nreturn process.env.SECRET;`
   );
-  assert.equal(badImport.ok, false);
-  const pkgIssue = badImport.issues.find((i) => i.message.includes('axios'));
-  assert.ok(pkgIssue);
-  assert.equal(pkgIssue.startLineNumber, 2);
-  const procIssue = badImport.issues.find((i) => i.message.includes('process'));
+  assert.equal(anyNpmOk.ok, false);
+  assert.deepEqual(anyNpmOk.packages, ['axios']);
+  assert.equal(
+    anyNpmOk.issues.some((i) => i.message.includes('axios')),
+    false
+  );
+  const procIssue = anyNpmOk.issues.find((i) => i.message.includes('process'));
   assert.ok(procIssue);
   assert.equal(procIssue.startLineNumber, 3);
+
+  const badBuiltin = analyzeCodeAdapterSource(`\nimport os from 'os';\nreturn os.hostname();`);
+  assert.equal(badBuiltin.ok, false);
+  const osIssue = badBuiltin.issues.find((i) => i.message.includes('os'));
+  assert.ok(osIssue);
+  assert.equal(osIssue.startLineNumber, 2);
 
   const sideEffect = analyzeCodeAdapterSource(`import 'zod';\nreturn $input;`);
   assert.equal(sideEffect.ok, false);
   assert.match(sideEffect.issues[0].message, /Side-effect/);
+
+  const largeButValid = analyzeCodeAdapterSource(`return '${'a'.repeat(40_000)}';`);
+  assert.equal(largeButValid.ok, true, 'Previously blocked 32 KB snippet should now be allowed');
 
   const tooLarge = analyzeCodeAdapterSource(`return '${'a'.repeat(MAX_CODE_ADAPTER_BYTES + 10)}';`);
   assert.equal(tooLarge.ok, false);
