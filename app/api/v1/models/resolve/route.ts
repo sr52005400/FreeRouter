@@ -9,6 +9,8 @@ import {
   readJsonBodyLimited,
 } from '@/lib/security';
 
+export const dynamic = 'force-dynamic';
+
 export async function OPTIONS() {
   return createCorsPreflightResponse();
 }

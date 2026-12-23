@@ -3,6 +3,8 @@ import { getProviderCandidateMetadata } from '@/lib/db';
 import { buildLiveModelsList } from '@/lib/models-list';
 import { PUBLIC_PROXY_CORS_HEADERS, createCorsPreflightResponse } from '@/lib/proxy-handler';
 
+export const dynamic = 'force-dynamic';
+
 export async function OPTIONS() {
   return createCorsPreflightResponse();
 }

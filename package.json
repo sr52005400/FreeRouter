@@ -4,8 +4,9 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "NODE_ENV=production next build && node scripts/copy-standalone-assets.mjs",
-    "start": "node .next/standalone/server.js",
+    "build": "node scripts/build.mjs",
+    "start": "HOSTNAME=0.0.0.0 node .next/standalone/server.js",
+    "typecheck": "tsc --noEmit -p tsconfig.build.json",
     "lint": "eslint .",
     "clean": "next clean"
   },

@@ -21,25 +21,32 @@ export default function createNextConfig(phase: string): NextConfig {
       ignoreDuringBuilds: true,
     },
     typescript: {
-      ignoreBuildErrors: false,
+      // Type-checking runs sequentially in scripts/build.mjs after `next build`
+      // exits so peak memory stays safe on 4 GB no-swap build containers.
+      ignoreBuildErrors: true,
     },
-  // Allow access to remote image placeholder.
-  images: {
-    remotePatterns: [
-      {
-        protocol: 'https',
-        hostname: 'picsum.photos',
-        port: '',
-        pathname: '/**', // This allows any path under the hostname
-      },
-    ],
-  },
+    // Allow access to remote image placeholder.
+    images: {
+      remotePatterns: [
+        {
+          protocol: 'https',
+          hostname: 'picsum.photos',
+          port: '',
+          pathname: '/**', // This allows any path under the hostname
+        },
+      ],
+    },
     output: 'standalone',
+    outputFileTracingIncludes: {
+      '/api/firebase-config': ['./firebase-applet-config.json'],
+    },
     compress: true,
     poweredByHeader: false,
     transpilePackages: ['motion'],
     experimental: {
       optimizePackageImports: ['lucide-react', 'motion'],
+      cpus: 1,
+      webpackBuildWorker: false,
     },
     async headers() {
       return [

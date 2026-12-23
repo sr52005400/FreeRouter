@@ -3,6 +3,8 @@ import { APP_VERSION } from '@/lib/changelog';
 import { getPoolStats } from '@/lib/db';
 import { PUBLIC_PROXY_CORS_HEADERS, createCorsPreflightResponse } from '@/lib/proxy-handler';
 
+export const dynamic = 'force-dynamic';
+
 export async function OPTIONS() {
   return createCorsPreflightResponse();
 }
