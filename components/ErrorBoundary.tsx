@@ -9,6 +9,9 @@ interface ErrorBoundaryState {
   isChunkError: boolean;
 }
 
+const CHUNK_RELOAD_KEY = 'freerouter_chunk_reload_at';
+const CHUNK_RELOAD_COOLDOWN_MS = 15_000;
+
 function isChunkLoadError(error: Error): boolean {
   return error.name === 'ChunkLoadError' || /Loading chunk .* failed/i.test(error.message || '');
 }
@@ -33,8 +36,29 @@ export class ErrorBoundary extends React.Component<
     };
   }
 
+  componentDidCatch(error: Error) {
+    if (!isChunkLoadError(error) || typeof window === 'undefined') {
+      return;
+    }
+    try {
+      const lastAttempt = Number(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0');
+      const now = Date.now();
+      if (!Number.isFinite(lastAttempt) || now - lastAttempt > CHUNK_RELOAD_COOLDOWN_MS) {
+        window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
+        window.location.reload();
+      }
+    } catch {
+      // Fall back to the manual Reload App button when storage is unavailable.
+    }
+  }
+
   handleRecover = () => {
     if (this.state.isChunkError) {
+      try {
+        window.sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+      } catch {
+        // ignore storage errors
+      }
       window.location.reload();
       return;
     }

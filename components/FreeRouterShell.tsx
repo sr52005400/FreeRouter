@@ -1,53 +1,20 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import dynamic from 'next/dynamic';
 import { AnimatePresence, MotionConfig, motion, useScroll, useSpring } from 'motion/react';
 import { LogOut, Menu, UserCheck, Waypoints, X } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthContext';
 import { ErrorBoundary } from './ErrorBoundary';
 import OverviewView from './OverviewView';
+import PlaygroundView from './PlaygroundView';
+import KeyVaultView from './KeyVaultView';
+import DocsView from './DocsView';
 import ChangelogView from './ChangelogView';
 import TosView from './TosView';
 import SuggestUpdateDialog from './SuggestUpdateDialog';
 import { getVaultStateAction } from '@/app/actions/vault';
 import { APP_VERSION } from '@/lib/changelog';
 import type { ActiveView, VaultPayload } from '@/lib/types';
-
-function ViewLoadingFallback() {
-  return (
-    <div className="bg-white border border-slate-200/80 rounded-2xl p-8 text-sm text-slate-500 animate-pulse">
-      Loading view...
-    </div>
-  );
-}
-
-function isChunkLoadError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  return err.name === 'ChunkLoadError' || /Loading chunk .* failed/i.test(err.message);
-}
-
-function loadWithRetry<T>(loader: () => Promise<T>): () => Promise<T> {
-  return async () => {
-    try {
-      return await loader();
-    } catch (err) {
-      if (!isChunkLoadError(err)) throw err;
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      return loader();
-    }
-  };
-}
-
-const PlaygroundView = dynamic(loadWithRetry(() => import('./PlaygroundView')), {
-  loading: ViewLoadingFallback,
-});
-const KeyVaultView = dynamic(loadWithRetry(() => import('./KeyVaultView')), {
-  loading: ViewLoadingFallback,
-});
-const DocsView = dynamic(loadWithRetry(() => import('./DocsView')), {
-  loading: ViewLoadingFallback,
-});
 
 const EMPTY_VAULT: VaultPayload = {
   providers: [],
