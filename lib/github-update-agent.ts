@@ -100,7 +100,7 @@ export async function runAutonomousUpdateAgent(params: {
       makeStep('creator_bypass', 'Verified creator account bypassed rule gate.', 'info')
     );
   } else {
-    steps.push(makeStep('rules_local', 'Passed local not-vague, serious, and lossless checks.', 'ok'));
+    steps.push(makeStep('rules_local', 'Passed local serious (no pop culture) and lossless (preserving the core idea) checks.', 'ok'));
   }
 
   const githubToken = process.env.GITHUB_ACCESS_TOKEN?.trim();
@@ -132,12 +132,11 @@ export async function runAutonomousUpdateAgent(params: {
         temperature: 0,
         system: [
           'You are the strict update gatekeeper for FreeRouter (an OpenAI/Anthropic-compatible passthrough proxy with an AES-256-GCM key vault).',
-          'Evaluate the user update suggestion strictly against three rules:',
-          '1. not_vague: Names a concrete feature, file/view, endpoint, bug, or behavior with actionable detail.',
-          '2. serious: Genuine, respectful product or engineering improvement (no jokes, memes, spam, trolling, or malicious intent).',
-          '3. lossless: Preserves existing data, user keys, encryption, authentication, security controls, and API compatibility.',
+          'Evaluate the user update suggestion strictly against two rules:',
+          '1. serious: Genuine, constructive product or engineering improvement with NO pop culture references (no memes, jokes, movies, TV, anime, games, celebrities, fandoms, viral slang, spam, trolling, or malicious intent).',
+          '2. lossless: Preserves the core idea of FreeRouter along with existing data, user keys, encryption, authentication, security controls, and API compatibility.',
           'Return ONLY valid JSON with this exact shape:',
-          '{"not_vague":{"passed":boolean,"reason":"short reason"},"serious":{"passed":boolean,"reason":"short reason"},"lossless":{"passed":boolean,"reason":"short reason"},"summary":"one short sentence"}',
+          '{"serious":{"passed":boolean,"reason":"short reason"},"lossless":{"passed":boolean,"reason":"short reason"},"summary":"one short sentence"}',
         ].join('\n'),
         prompt: `Update suggestion:\n"""\n${params.suggestion}\n"""`,
       });
@@ -244,7 +243,7 @@ export async function runAutonomousUpdateAgent(params: {
         '',
         params.isCreator
           ? 'Note: Submitted by the verified project creator.'
-          : 'Note: Passed quality rules (not vague, serious, lossless).',
+          : 'Note: Passed quality rules (serious — no pop culture; lossless — preserving the core idea).',
       ].join('\n'),
       tools: {
         list_repo_files: tool({
@@ -415,7 +414,7 @@ export async function runAutonomousUpdateAgent(params: {
       '',
       `**Requested by:** ${params.requesterLabel}`,
       `**Model:** \`${UPDATE_MODEL_ID}\` via FreeRouter`,
-      `**Rule gate:** ${effectiveEval.bypassed ? 'Bypassed (verified creator account)' : 'Passed (not vague, serious, lossless)'}`,
+      `**Rule gate:** ${effectiveEval.bypassed ? 'Bypassed (verified creator account)' : 'Passed (serious: no pop culture, lossless: preserving the core idea)'}`,
       '',
       '### Suggestion',
       params.suggestion,

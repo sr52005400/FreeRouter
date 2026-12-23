@@ -1,4 +1,4 @@
-export const APP_VERSION = 'v1.0.0';
+export const APP_VERSION = 'v1.0.1';
 
 export interface ChangelogChangeItem {
   category: 'Added' | 'Changed' | 'Removed' | 'Fixed';
@@ -15,6 +15,28 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: 'v1.0.1',
+    date: '2026-12-23',
+    channel: 'Release',
+    title: 'Suggest Update Privacy & Hosting Build Reliability',
+    summary:
+      'Removes creator account details from the Suggest Update dialog box while keeping server-verified submission handling intact, and stabilizes Cloud Run standalone builds.',
+    changes: [
+      {
+        category: 'Changed',
+        text: 'Hidden the creator account banner and email address from the Suggest Update dialog box so the dialog renders a uniform submission rules view.',
+      },
+      {
+        category: 'Fixed',
+        text: 'Marked remaining database-backed /api/v1 routes as force-dynamic and decoupled production TypeScript checks from webpack builds for reliable publishing.',
+      },
+      {
+        category: 'Changed',
+        text: 'Updated release version metadata and changelog entries to v1.0.1.',
+      },
+    ],
+  },
   {
     version: 'v1.0.0',
     date: '2026-12-19',

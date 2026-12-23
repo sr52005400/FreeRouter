@@ -3,13 +3,10 @@ export const UPDATE_MODEL_ID = 'gpt-6.1-terra';
 export const GITHUB_OWNER = 'sr52005400';
 export const GITHUB_REPO = 'FreeRouter';
 export const MAX_SUGGESTION_CHARS = 4000;
-export const MIN_SUGGESTION_CHARS = 20;
-export const MIN_MEANINGFUL_WORDS = 4;
 export const MAX_STAGED_FILES = 8;
 export const MAX_FILE_CONTENT_BYTES = 256 * 1024;
 
 export interface RuleCheckResult {
-  not_vague: { passed: boolean; reason: string };
   serious: { passed: boolean; reason: string };
   lossless: { passed: boolean; reason: string };
 }
@@ -66,12 +63,9 @@ export function normalizeSuggestionText(raw: string): string {
     .trim();
 }
 
-const VAGUE_PHRASES = [
-  /^(make it better|improve( it| app| ui)?|fix( it| bugs?| stuff| things?)?|update( it| ui| app)?|do something|change( it| something| stuff)?|add features?|optimize|help|test|hi|hello|yo|pls|please)[\s.!?]*$/i,
-];
-
 const NON_SERIOUS_PATTERNS = [
-  /\b(rickroll|fart|poop|meme|shitpost|troll|prank|joke|lol+|lmao+|bruh+|uwu|skibidi|gyatt|banana\s+mode|dick|cock|fuck|shit|bitch|asshole)\b/i,
+  /\b(rickroll|fart|poop|meme|shitpost|troll|prank|joke|lol+|lmao+|bruh+|uwu|skibidi|gyatt|rizz|sigma|ohio|brainrot|banana\s+mode|dick|cock|fuck|shit|bitch|asshole)\b/i,
+  /\b(pop\s+culture|fanfic|anime|manga|pokemon|pikachu|naruto|goku|one\s+piece|minecraft|fortnite|roblox|among\s+us|shrek|spongebob|star\s+wars|darth\s+vader|jedi|sith|yoda|harry\s+potter|hogwarts|marvel|avengers|thanos|batman|superman|spider-?man|taylor\s+swift|barbie|oppenheimer|tiktok|doge|pepe|nyan\s+cat|sonic|mario|zelda)\b/i,
   /(.)\1{7,}/,
   /^[^a-zA-Z0-9]*$/,
   /\b(hack\s+(users|keys|vault|github)|steal\s+(api\s+)?keys|expose\s+(all\s+)?keys|leak\s+secrets)\b/i,
@@ -81,7 +75,7 @@ const DESTRUCTIVE_LOSSY_PATTERNS = [
   /\b(delete|remove|wipe|drop|destroy|purge|erase|nuke|scrap|clear)\s+(all|every|the\s+entire|everything|database|db|providers?|keys?|key\s+vault|auth|authentication|encryption|aes|security|ssrf|api\/v1|endpoints?|changelog|docs|playground|models|tests?)\b/i,
   /\b(disable|bypass|turn\s+off)\s+(encryption|auth|authentication|security|ssrf|tos|verification|rate\s+limit(s)?\s+checks?|validation)\b/i,
   /\b(rewrite|start)\s+(from\s+scratch|over)\b/i,
-  /\b(replace\s+everything|remove\s+all\s+features|break\s+backwards?\s+compatibility)\b/i,
+  /\b(replace\s+everything|remove\s+all\s+features|break\s+backwards?\s+compatibility|abandon\s+(the\s+)?core\s+idea|pivot\s+away\s+from)\b/i,
   /\b(store\s+(api\s+)?keys?\s+in\s+plaintext|plaintext\s+keys)\b/i,
 ];
 
@@ -137,9 +131,8 @@ export function evaluateSuggestionRulesLocal(
       allowed: false,
       bypassed,
       rules: {
-        not_vague: { passed: false, reason: 'Please describe the update you want to make.' },
-        serious: { passed: false, reason: 'A substantive update description is required.' },
-        lossless: { passed: false, reason: 'Cannot evaluate an empty suggestion.' },
+        serious: { passed: false, reason: 'A serious update description (no pop culture) is required.' },
+        lossless: { passed: false, reason: 'Cannot evaluate an empty suggestion against the core idea.' },
       },
       summary: 'Update suggestion cannot be empty.',
     };
@@ -150,9 +143,8 @@ export function evaluateSuggestionRulesLocal(
       allowed: false,
       bypassed,
       rules: {
-        not_vague: { passed: false, reason: `Keep suggestions under ${MAX_SUGGESTION_CHARS} characters.` },
         serious: { passed: true, reason: 'Submission exceeded maximum length limit.' },
-        lossless: { passed: true, reason: 'No destructive intent detected.' },
+        lossless: { passed: false, reason: `Keep suggestions under ${MAX_SUGGESTION_CHARS} characters.` },
       },
       summary: `Suggestion exceeds the ${MAX_SUGGESTION_CHARS}-character limit.`,
     };
@@ -163,7 +155,6 @@ export function evaluateSuggestionRulesLocal(
       allowed: true,
       bypassed: true,
       rules: {
-        not_vague: { passed: true, reason: 'Bypassed for verified project creator account.' },
         serious: { passed: true, reason: 'Bypassed for verified project creator account.' },
         lossless: { passed: true, reason: 'Bypassed for verified project creator account.' },
       },
@@ -171,43 +162,32 @@ export function evaluateSuggestionRulesLocal(
     };
   }
 
-  const meaningfulCount = countMeaningfulWords(text);
-  const isVaguePhrase = VAGUE_PHRASES.some((re) => re.test(text));
-  const notVaguePassed = !isVaguePhrase && text.length >= MIN_SUGGESTION_CHARS && meaningfulCount >= MIN_MEANINGFUL_WORDS;
-  const notVagueReason = notVaguePassed
-    ? 'Names a concrete scope and actionable change.'
-    : isVaguePhrase
-      ? 'Too generic — specify which view, endpoint, or behavior to change and how.'
-      : `Add more detail (at least ${MIN_SUGGESTION_CHARS} characters and ${MIN_MEANINGFUL_WORDS} specific terms).`;
-
   const isNonSerious = NON_SERIOUS_PATTERNS.some((re) => re.test(text));
   const seriousPassed = !isNonSerious;
   const seriousReason = seriousPassed
-    ? 'Appears to be a genuine engineering or product improvement.'
-    : 'Must be a serious, constructive product or engineering suggestion.';
+    ? 'Serious, constructive suggestion with no pop culture references.'
+    : 'Must be serious with no pop culture references, memes, or jokes.';
 
   const isLossy = DESTRUCTIVE_LOSSY_PATTERNS.some((re) => re.test(text));
   const losslessPassed = !isLossy;
   const losslessReason = losslessPassed
-    ? 'Preserves existing features, API contracts, data, and security safeguards.'
-    : 'Appears destructive — updates must preserve existing data, security, and API compatibility.';
+    ? 'Preserves the core idea, existing features, API contracts, data, and security safeguards.'
+    : 'Appears lossy or destructive — updates must preserve the core idea, existing data, security, and API compatibility.';
 
-  const allowed = notVaguePassed && seriousPassed && losslessPassed;
+  const allowed = seriousPassed && losslessPassed;
   const failedLabels: string[] = [];
-  if (!notVaguePassed) failedLabels.push('not vague');
-  if (!seriousPassed) failedLabels.push('serious');
-  if (!losslessPassed) failedLabels.push('lossless');
+  if (!seriousPassed) failedLabels.push('serious (no pop culture)');
+  if (!losslessPassed) failedLabels.push('lossless (preserving the core idea)');
 
   return {
     allowed,
     bypassed: false,
     rules: {
-      not_vague: { passed: notVaguePassed, reason: notVagueReason },
       serious: { passed: seriousPassed, reason: seriousReason },
       lossless: { passed: losslessPassed, reason: losslessReason },
     },
     summary: allowed
-      ? 'Passed initial rule checks (not vague, serious, lossless).'
+      ? 'Passed initial rule checks (serious, lossless).'
       : `Rejected: suggestion did not satisfy ${failedLabels.join(', ')}.`,
   };
 }
@@ -220,7 +200,6 @@ export function parseGatekeeperDecision(rawText: string): UpdateEvaluationResult
 
   try {
     const parsed = JSON.parse(jsonMatch[0]) as {
-      not_vague?: { passed?: unknown; reason?: unknown } | boolean;
       serious?: { passed?: unknown; reason?: unknown } | boolean;
       lossless?: { passed?: unknown; reason?: unknown } | boolean;
       summary?: unknown;
@@ -246,27 +225,22 @@ export function parseGatekeeperDecision(rawText: string): UpdateEvaluationResult
       return null;
     };
 
-    const not_vague = readRule(
-      parsed.not_vague,
-      'Specific and actionable.',
-      'Too vague to implement safely.'
-    );
     const serious = readRule(
       parsed.serious,
-      'Constructive and serious request.',
-      'Does not appear to be a serious update request.'
+      'Serious and free of pop culture references.',
+      'Must be serious with no pop culture references, memes, or jokes.'
     );
     const lossless = readRule(
       parsed.lossless,
-      'Preserves existing functionality, data, and security.',
-      'Could break existing data, endpoints, or security guarantees.'
+      'Preserves the core idea, existing functionality, data, and security.',
+      'Could break the core idea, existing data, endpoints, or security guarantees.'
     );
 
-    if (!not_vague || !serious || !lossless) {
+    if (!serious || !lossless) {
       return null;
     }
 
-    const allowed = not_vague.passed && serious.passed && lossless.passed;
+    const allowed = serious.passed && lossless.passed;
     const summary =
       typeof parsed.summary === 'string' && parsed.summary.trim().length > 0
         ? parsed.summary.trim().slice(0, 280)
@@ -277,7 +251,7 @@ export function parseGatekeeperDecision(rawText: string): UpdateEvaluationResult
     return {
       allowed,
       bypassed: false,
-      rules: { not_vague, serious, lossless },
+      rules: { serious, lossless },
       summary,
     };
   } catch {

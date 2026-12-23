@@ -19,14 +19,19 @@ test('isCreatorAccount allows only verified barcasouhail284@gmail.com account', 
   assert.equal(isCreatorAccount(null), false);
 });
 
-test('evaluateSuggestionRulesLocal enforces not-vague, serious, and lossless rules', () => {
-  const vague = evaluateSuggestionRulesLocal('make it better');
-  assert.equal(vague.allowed, false);
-  assert.equal(vague.rules.not_vague.passed, false);
+test('evaluateSuggestionRulesLocal enforces serious (no pop culture) and lossless (preserving the core idea) rules', () => {
+  const shortSerious = evaluateSuggestionRulesLocal('Add dark mode');
+  assert.equal(shortSerious.allowed, true);
+  assert.equal(shortSerious.rules.serious.passed, true);
+  assert.equal(shortSerious.rules.lossless.passed, true);
 
-  const nonSerious = evaluateSuggestionRulesLocal('Add a funny rickroll meme button to the header of FreeRouter');
-  assert.equal(nonSerious.allowed, false);
-  assert.equal(nonSerious.rules.serious.passed, false);
+  const popCulture = evaluateSuggestionRulesLocal('Add a Star Wars Darth Vader theme to the header');
+  assert.equal(popCulture.allowed, false);
+  assert.equal(popCulture.rules.serious.passed, false);
+
+  const meme = evaluateSuggestionRulesLocal('Add a funny rickroll meme button to the header of FreeRouter');
+  assert.equal(meme.allowed, false);
+  assert.equal(meme.rules.serious.passed, false);
 
   const lossy = evaluateSuggestionRulesLocal('Delete all providers and disable encryption in the Key Vault');
   assert.equal(lossy.allowed, false);
@@ -37,7 +42,6 @@ test('evaluateSuggestionRulesLocal enforces not-vague, serious, and lossless rul
   );
   assert.equal(valid.allowed, true);
   assert.equal(valid.bypassed, false);
-  assert.equal(valid.rules.not_vague.passed, true);
   assert.equal(valid.rules.serious.passed, true);
   assert.equal(valid.rules.lossless.passed, true);
 });
@@ -54,7 +58,7 @@ test('evaluateSuggestionRulesLocal bypasses rules for verified creator except em
 test('parseGatekeeperDecision extracts structured rule decisions safely', () => {
   const decision = parseGatekeeperDecision(`
     Here is my review:
-    {"not_vague":{"passed":true,"reason":"Clear component and interaction."},"serious":{"passed":true,"reason":"Valid UX improvement."},"lossless":{"passed":false,"reason":"Removes existing API route."},"summary":"Rejected due to breaking API removal."}
+    {"serious":{"passed":true,"reason":"Valid UX improvement with no pop culture."},"lossless":{"passed":false,"reason":"Removes existing API route."},"summary":"Rejected due to breaking API removal."}
   `);
   assert.ok(decision);
   assert.equal(decision.allowed, false);

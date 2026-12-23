@@ -3,8 +3,8 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { APP_VERSION, CHANGELOG_ENTRIES } from './changelog';
 
-test('APP_VERSION and latest changelog match v1.0.0 and package.json', () => {
-  assert.equal(APP_VERSION, 'v1.0.0');
+test('APP_VERSION and latest changelog match v1.0.1 and package.json', () => {
+  assert.equal(APP_VERSION, 'v1.0.1');
   assert.ok(CHANGELOG_ENTRIES.length >= 3);
   assert.equal(CHANGELOG_ENTRIES[0].version, APP_VERSION);
   assert.ok(CHANGELOG_ENTRIES[0].changes.length >= 3);

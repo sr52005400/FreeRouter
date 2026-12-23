@@ -13,7 +13,6 @@ import {
   KeyRound,
   Loader2,
   Send,
-  ShieldCheck,
   X,
   XCircle,
 } from 'lucide-react';
@@ -23,7 +22,6 @@ import {
   GITHUB_REPO,
   MAX_SUGGESTION_CHARS,
   UPDATE_MODEL_ID,
-  countMeaningfulWords,
   evaluateSuggestionRulesLocal,
   isCreatorAccount,
   type SuggestUpdateResponse,
@@ -37,24 +35,19 @@ interface SuggestUpdateDialogProps {
 }
 
 const RULE_META: Array<{
-  key: 'not_vague' | 'serious' | 'lossless';
+  key: 'serious' | 'lossless';
   label: string;
   hint: string;
 }> = [
   {
-    key: 'not_vague',
-    label: 'Not vague',
-    hint: 'Name the specific view, endpoint, or behavior to change.',
-  },
-  {
     key: 'serious',
-    label: 'Serious',
-    hint: 'Constructive engineering or product improvement only.',
+    label: 'Serious (no pop culture)',
+    hint: 'Constructive engineering or product improvement with no memes, jokes, or pop culture references.',
   },
   {
     key: 'lossless',
-    label: 'Lossless',
-    hint: 'Preserves existing features, API contracts, data, and security.',
+    label: 'Lossless (preserving the core idea)',
+    hint: 'Preserves the core idea, existing features, API contracts, data, and security safeguards.',
   },
 ];
 
@@ -89,7 +82,10 @@ export default function SuggestUpdateDialog({
     [suggestion, isCreator]
   );
 
-  const wordCount = useMemo(() => countMeaningfulWords(suggestion), [suggestion]);
+  const displayEval = useMemo(
+    () => evaluateSuggestionRulesLocal(suggestion),
+    [suggestion]
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -221,70 +217,57 @@ export default function SuggestUpdateDialog({
             </div>
 
             <div className="px-6 py-5 overflow-y-auto space-y-5 flex-1">
-              {isCreator ? (
-                <div className="flex items-start gap-3 p-3.5 rounded-xl bg-blue-50/80 border border-blue-200/80 text-xs text-blue-900">
-                  <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />
-                  <div className="space-y-0.5">
-                    <p className="font-semibold">Creator bypass active</p>
-                    <p className="text-blue-800/90 leading-relaxed">
-                      Signed in with the verified creator account ({user?.email}). Quality gate
-                      restrictions are bypassed; requests are sent directly to the{' '}
-                      <code className="font-mono">{UPDATE_MODEL_ID}</code> agent harness (still
-                      verified server-side).
-                    </p>
-                  </div>
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-xs text-slate-500">
+                  <span className="font-medium text-slate-700">Submission rules</span>
+                  <span>Evaluated locally &amp; by {UPDATE_MODEL_ID}</span>
                 </div>
-              ) : (
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between text-xs text-slate-500">
-                    <span className="font-medium text-slate-700">Submission rules</span>
-                    <span>Evaluated locally &amp; by {UPDATE_MODEL_ID}</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    {RULE_META.map((rule) => {
-                      const hasInput = suggestion.trim().length > 0;
-                      const activeEval = result?.rules ?? liveEval.rules;
-                      const status = activeEval[rule.key];
-                      const showResult = hasInput || Boolean(result);
-                      return (
-                        <div
-                          key={rule.key}
-                          className={`rounded-xl border p-3 transition-colors ${
-                            !showResult
-                              ? 'border-slate-200 bg-slate-50/60'
-                              : status.passed
-                                ? 'border-emerald-200 bg-emerald-50/60'
-                                : 'border-amber-200 bg-amber-50/60'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                            <span
-                              className={
-                                !showResult
-                                  ? 'text-slate-800'
-                                  : status.passed
-                                    ? 'text-emerald-800'
-                                    : 'text-amber-900'
-                              }
-                            >
-                              {rule.label}
-                            </span>
-                            {showResult &&
-                              (status.passed ? (
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                              ) : (
-                                <XCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                              ))}
-                          </div>
-                          <p className="text-[11px] text-slate-600 mt-1 leading-snug">
-                            {showResult ? status.reason : rule.hint}
-                          </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {RULE_META.map((rule) => {
+                    const hasInput = suggestion.trim().length > 0;
+                    const activeEval = result?.rules ?? displayEval.rules;
+                    const status = activeEval[rule.key];
+                    const showResult = hasInput || Boolean(result);
+                    const ruleText =
+                      showResult && !result?.bypassCreator ? status.reason : rule.hint;
+                    return (
+                      <div
+                        key={rule.key}
+                        className={`rounded-xl border p-3 transition-colors ${
+                          !showResult
+                            ? 'border-slate-200 bg-slate-50/60'
+                            : status.passed
+                              ? 'border-emerald-200 bg-emerald-50/60'
+                              : 'border-amber-200 bg-amber-50/60'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                          <span
+                            className={
+                              !showResult
+                                ? 'text-slate-800'
+                                : status.passed
+                                  ? 'text-emerald-800'
+                                  : 'text-amber-900'
+                            }
+                          >
+                            {rule.label}
+                          </span>
+                          {showResult &&
+                            (status.passed ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            ) : (
+                              <XCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            ))}
                         </div>
-                      );
-                    })}
-                  </div>
+                        <p className="text-[11px] text-slate-600 mt-1 leading-snug">
+                          {ruleText}
+                        </p>
+                      </div>
+                    );
+                  })}
                 </div>
-              )}
+              </div>
 
               <form id="suggest-update-form" onSubmit={handleSubmit} className="space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
@@ -295,7 +278,7 @@ export default function SuggestUpdateDialog({
                     Describe the update to apply
                   </label>
                   <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                    {wordCount} key terms · {suggestion.length}/{MAX_SUGGESTION_CHARS}
+                    {suggestion.length}/{MAX_SUGGESTION_CHARS}
                   </span>
                 </div>
                 <textarea
