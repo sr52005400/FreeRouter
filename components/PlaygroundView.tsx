@@ -1,12 +1,14 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUp, Check, Copy, Square, X } from 'lucide-react';
 import { useAuth } from './AuthContext';
 import PlaygroundHeader from './playground/PlaygroundHeader';
 import PlaygroundMessages from './playground/PlaygroundMessages';
 import PlaygroundSidebar from './playground/PlaygroundSidebar';
+import SyntaxHighlightedCode from './SyntaxHighlightedCode';
 import { getFirestoreDb, handleFirestoreError, OperationType } from '@/lib/firebase-client';
 import type { LiveApiModelEntry } from '@/lib/models-list';
 import {
@@ -41,6 +43,7 @@ export default function PlaygroundView({
   onNavigate,
   onRefreshPool,
 }: PlaygroundViewProps) {
+  const router = useRouter();
   const { user } = useAuth();
 
   const [protocol, setProtocol] = useState<PlaygroundProtocol>('chat');
@@ -654,6 +657,10 @@ export default function PlaygroundView({
           onModelFilterChange={setModelFilter}
           onSelectModel={handleSelectModel}
           onToggleCodeDrawer={() => setCodeDrawerOpen((prev) => !prev)}
+          onOpenAgent={() => {
+            const targetModel = model.trim() || 'gpt-4o-mini';
+            router.push(`/freeagent?model=${encodeURIComponent(targetModel)}`);
+          }}
         />
 
         <AnimatePresence>
@@ -689,7 +696,7 @@ export default function PlaygroundView({
                   </button>
                 </div>
                 <pre className="p-3 bg-white border border-slate-200/80 rounded-xl text-[11px] font-mono text-slate-800 overflow-x-auto max-h-40">
-                  <code>{sampleCurl}</code>
+                  <SyntaxHighlightedCode code={sampleCurl} language="bash" />
                 </pre>
               </div>
             </motion.div>

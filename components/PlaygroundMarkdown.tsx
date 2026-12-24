@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import SyntaxHighlightedCode from './SyntaxHighlightedCode';
 
 interface PlaygroundMarkdownProps {
   content: string;
@@ -203,6 +204,7 @@ function renderTextBlocks(text: string, baseKey: string): React.ReactNode {
 
 function CodeBlockCard({ language, content }: { language: string; content: string }) {
   const [copied, setCopied] = useState(false);
+  const lineCount = content ? content.split('\n').length : 0;
 
   const handleCopy = async () => {
     try {
@@ -215,13 +217,18 @@ function CodeBlockCard({ language, content }: { language: string; content: strin
   };
 
   return (
-    <div className="rounded-xl border border-slate-200/90 bg-slate-50/80 overflow-hidden my-2">
+    <div className="rounded-xl border border-slate-200/90 bg-slate-50/90 overflow-hidden my-2 shadow-2xs">
       <div className="flex items-center justify-between px-3.5 py-1.5 bg-white border-b border-slate-200/80 text-[11px] text-slate-500">
-        <span className="font-mono font-medium text-slate-700">{language}</span>
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-mono font-semibold text-slate-700">{language}</span>
+          {lineCount > 1 && (
+            <span className="font-mono text-slate-400 tabular-nums">{lineCount} lines</span>
+          )}
+        </div>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-950 transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-950 transition-colors cursor-pointer shrink-0"
         >
           {copied ? (
             <>
@@ -237,7 +244,7 @@ function CodeBlockCard({ language, content }: { language: string; content: strin
         </button>
       </div>
       <pre className="p-3.5 text-xs font-mono leading-relaxed text-slate-900 overflow-x-auto">
-        <code>{content}</code>
+        <SyntaxHighlightedCode code={content} language={language} showLineNumbers={lineCount > 3} />
       </pre>
     </div>
   );

@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, ChevronDown, Code2, PanelLeft, Search } from 'lucide-react';
+import { Bot, Check, ChevronDown, Code2, MessageSquare, PanelLeft, Search } from 'lucide-react';
 import type { LiveApiModelEntry } from '@/lib/models-list';
 import type { ResolveModelResponse } from '@/lib/types';
 
@@ -22,6 +22,7 @@ interface PlaygroundHeaderProps {
   onModelFilterChange: (value: string) => void;
   onSelectModel: (modelId: string) => void;
   onToggleCodeDrawer: () => void;
+  onOpenAgent: () => void;
 }
 
 export default function PlaygroundHeader({
@@ -40,6 +41,7 @@ export default function PlaygroundHeader({
   onModelFilterChange,
   onSelectModel,
   onToggleCodeDrawer,
+  onOpenAgent,
 }: PlaygroundHeaderProps) {
   return (
     <header className="h-14 border-b border-slate-100 px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 bg-white z-20">
@@ -182,7 +184,38 @@ export default function PlaygroundHeader({
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
-        <span className="hidden md:inline-block text-xs text-slate-500 font-mono">
+        <div
+          role="tablist"
+          aria-label="Playground Mode"
+          className="inline-flex items-center p-0.5 rounded-lg bg-slate-100/90 border border-slate-200/80"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected="true"
+            className="relative inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-slate-950 rounded-md whitespace-nowrap cursor-pointer"
+          >
+            <motion.span
+              layoutId="playground-mode-pill"
+              transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+              aria-hidden="true"
+              className="absolute inset-0 bg-white rounded-md shadow-2xs"
+            />
+            <MessageSquare className="w-3.5 h-3.5 relative z-10 text-blue-600" />
+            <span className="relative z-10">Chat</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected="false"
+            onClick={onOpenAgent}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-600 hover:text-slate-950 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Bot className="w-3.5 h-3.5" />
+            <span>Agent</span>
+          </button>
+        </div>
+        <span className="hidden xl:inline-block text-xs text-slate-500 font-mono">
           {topResolved ? `${topResolved.match_score}% route ready` : 'No active host'}
         </span>
         <button

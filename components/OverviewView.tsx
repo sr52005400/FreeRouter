@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
@@ -171,48 +172,56 @@ export default function OverviewView({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <motion.button
-              type="button"
-              whileHover={{ y: -2 }}
-              whileTap={{ scale: 0.98 }}
-              transition={{ duration: 0.16, ease: EASE_OUT }}
-              onClick={() => onNavigate('playground')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 shadow-[0_8px_20px_-8px_rgba(37,99,235,0.55)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Terminal className="w-4 h-4" />
-              Open Playground
-            </motion.button>
-            <motion.button
-              type="button"
-              whileHover={{ y: -2 }}
-              whileTap={{ scale: 0.98 }}
-              transition={{ duration: 0.16, ease: EASE_OUT }}
-              onClick={() => onNavigate('vault')}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-slate-800 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 hover:border-slate-300 shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <KeyRound className="w-4 h-4 text-slate-600" />
-              Contribute API Key
-            </motion.button>
-            <motion.button
-              type="button"
-              whileHover={{ y: -1 }}
-              whileTap={{ scale: 0.98 }}
-              transition={{ duration: 0.16, ease: EASE_OUT }}
-              onClick={onOpenSuggestUpdate}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-blue-700 bg-blue-50/70 border border-blue-200/80 rounded-xl hover:bg-blue-100/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <GitPullRequest className="w-4 h-4" />
-              Suggest Update
-            </motion.button>
-            <button
-              type="button"
-              onClick={() => onNavigate('docs')}
-              className="inline-flex items-center gap-1.5 px-2.5 py-2.5 text-sm font-medium text-slate-600 hover:text-slate-950 transition-colors group whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              API Docs
-              <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
-            </button>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <motion.button
+                type="button"
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.98 }}
+                transition={{ duration: 0.16, ease: EASE_OUT }}
+                onClick={() => onNavigate('playground')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-xl hover:bg-blue-700 shadow-[0_8px_20px_-8px_rgba(37,99,235,0.55)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Terminal className="w-4 h-4" />
+                Open Playground
+              </motion.button>
+              <Link
+                href="/freeagent"
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-blue-700 bg-blue-50/80 border border-blue-200/90 rounded-xl hover:bg-blue-100/80 transition-colors whitespace-nowrap shrink-0 cursor-pointer group"
+              >
+                FreeAgent
+                <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+              </Link>
+              <motion.button
+                type="button"
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.98 }}
+                transition={{ duration: 0.16, ease: EASE_OUT }}
+                onClick={() => onNavigate('vault')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-800 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 hover:border-slate-300 shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4 text-slate-600" />
+                Contribute API Key
+              </motion.button>
+            </div>
+            <div className="flex flex-wrap items-center gap-5 pl-0.5 text-sm">
+              <button
+                type="button"
+                onClick={onOpenSuggestUpdate}
+                className="inline-flex items-center gap-1.5 font-medium text-blue-700 hover:text-blue-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <GitPullRequest className="w-3.5 h-3.5" />
+                Suggest Update
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('docs')}
+                className="inline-flex items-center gap-1.5 font-medium text-slate-600 hover:text-slate-950 transition-colors group whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                API Docs
+                <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+              </button>
+            </div>
           </div>
         </motion.div>
 

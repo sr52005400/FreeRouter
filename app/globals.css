@@ -74,6 +74,93 @@
   animation: wire-flow 2.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 
+@keyframes atom-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-atom-slow {
+  animation: atom-spin-slow 18s linear infinite;
+}
+
+/* Crisp light-theme syntax tokens for lowlight / highlight.js AST rendering */
+.hljs-comment,
+.hljs-quote {
+  color: #64748b;
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-subst,
+.hljs-literal,
+.hljs-meta .hljs-keyword {
+  color: #2563eb;
+  font-weight: 500;
+}
+
+.hljs-number,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-tag .hljs-attr,
+.hljs-attr {
+  color: #7c3aed;
+}
+
+.hljs-string,
+.hljs-doctag,
+.hljs-regexp,
+.hljs-addition {
+  color: #047857;
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-selector-id,
+.hljs-function .hljs-title,
+.hljs-title.function_ {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-title.class_,
+.hljs-built_in,
+.hljs-builtin-name {
+  color: #0369a1;
+}
+
+.hljs-tag,
+.hljs-name,
+.hljs-selector-class,
+.hljs-selector-pseudo {
+  color: #be123c;
+}
+
+.hljs-attribute,
+.hljs-property,
+.hljs-symbol,
+.hljs-bullet {
+  color: #0f766e;
+}
+
+.hljs-deletion {
+  color: #dc2626;
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 700;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
@@ -82,5 +169,9 @@
   .animate-wire-flow {
     animation: none;
     opacity: 0;
+  }
+
+  .animate-atom-slow {
+    animation: none;
   }
 }

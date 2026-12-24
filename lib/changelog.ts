@@ -1,4 +1,4 @@
-export const APP_VERSION = 'v1.0.3';
+export const APP_VERSION = 'v1.1.0';
 
 export interface ChangelogChangeItem {
   category: 'Added' | 'Changed' | 'Removed' | 'Fixed';
@@ -15,6 +15,36 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: 'v1.1.0',
+    date: '2026-12-24',
+    channel: 'Release',
+    title: 'Atom Identity, FreeAgent Containers & Public Domain Hosting',
+    summary:
+      'Introduces the new Atom brand mark, splits the Playground into Chat (with syntax-highlighted code blocks) and Agent modes, launches the FreeAgent workspace powered by the Vercel AI SDK and per-session containers with DuckDuckGo search, and enables instant site/game publishing to /apps/public/[domain].',
+    changes: [
+      {
+        category: 'Changed',
+        text: 'Replaced the FreeRouter brand mark with an animated Atom icon across the shell, Playground, and FreeAgent workspace.',
+      },
+      {
+        category: 'Added',
+        text: 'Added Chat and Agent modes to the Playground, plus full AST syntax highlighting (via lowlight) with line numbers and copy controls on generated code blocks and cURL snippets.',
+      },
+      {
+        category: 'Added',
+        text: 'Launched FreeAgent (/freeagent), backed by a Vercel AI SDK agent harness with automatic per-session Docker containers (with isolated workspace sandbox fallback), filesystem & terminal tools, and DuckDuckGo web search.',
+      },
+      {
+        category: 'Added',
+        text: 'Added domain (re)publishing from FreeAgent to host generated websites and games inside sandboxed routes at /apps/public/[domain].',
+      },
+      {
+        category: 'Changed',
+        text: 'Optimized FreeAgent for mobile devices with dynamic viewport height, safe-area insets, responsive model picker sheet, collapsible file explorer, touch-accessible file actions, and a bottom-sheet publish dialog.',
+      },
+    ],
+  },
   {
     version: 'v1.0.3',
     date: '2026-12-23',

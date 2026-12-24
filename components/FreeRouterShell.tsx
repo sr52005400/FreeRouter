@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { AnimatePresence, MotionConfig, motion, useScroll, useSpring } from 'motion/react';
-import { LogOut, Menu, UserCheck, Waypoints, X } from 'lucide-react';
+import { Atom, LogOut, Menu, UserCheck, X } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthContext';
 import { ErrorBoundary } from './ErrorBoundary';
 import OverviewView from './OverviewView';
@@ -157,11 +158,11 @@ function FreeRouterWorkspace() {
             className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0 cursor-pointer group"
           >
             <motion.span
-              whileHover={{ rotate: 12 }}
+              whileHover={{ scale: 1.08 }}
               transition={{ type: 'spring', stiffness: 400, damping: 24 }}
               className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-slate-950 text-white shadow-xs group-hover:bg-blue-600 transition-colors"
             >
-              <Waypoints className="w-4 h-4" />
+              <Atom className="w-4 h-4 animate-atom-slow" />
             </motion.span>
             <span>FreeRouter</span>
           </button>
@@ -414,6 +415,12 @@ function FreeRouterWorkspace() {
             >
               Playground
             </button>
+            <Link
+              href="/freeagent"
+              className="hover:text-blue-700 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              FreeAgent
+            </Link>
             <button
               type="button"
               onClick={() => navigate('vault')}
