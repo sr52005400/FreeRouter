@@ -22,6 +22,12 @@
     "node_modules",
     ".next",
     ".next-dev",
+    ".aistudio",
+    ".playwright-cli",
+    ".freerouter-data",
+    "home",
+    "workspace",
+    "data",
     "**/*.test.ts",
     "**/*.test.tsx",
     "src/db/drizzle.config.ts"

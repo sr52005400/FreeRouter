@@ -13,7 +13,7 @@ import type { CodeAdapterEditorHandle } from './CodeAdapterEditor';
 import AddProviderForm from './vault/AddProviderForm';
 import ProviderCard from './vault/ProviderCard';
 import VaultAuthGate from './vault/VaultAuthGate';
-import type { GroundedSource } from '@/lib/provider-adapter-generator';
+import type { GroundedSource } from '@/lib/types';
 import type { OwnerProviderView, ProviderType, RateLimitUnit } from '@/lib/types';
 import { parseRateLimitInput } from '@/lib/vault-helpers';
 

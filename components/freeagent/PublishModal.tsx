@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertCircle, CheckCircle2, ExternalLink, Globe, Loader2, X } from 'lucide-react';
-import type { PublishedAppRecord } from '@/lib/agent-container';
+import type { PublishedAppRecord } from '@/lib/types';
 
 interface PublishModalProps {
   open: boolean;
@@ -66,6 +66,7 @@ export default function PublishModal({
 
   const willOverwrite =
     Boolean(normalizedPreview) &&
+    successInfo?.app.domain !== normalizedPreview &&
     publishedApps.some((app) => app.domain === normalizedPreview);
 
   const handlePublish = async (e: React.FormEvent) => {

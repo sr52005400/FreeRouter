@@ -84,6 +84,7 @@ export default function PlaygroundView({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const modelPickerRef = useRef<HTMLDivElement | null>(null);
+  const threadsHydratedRef = useRef(false);
 
   // Sync threads with localStorage after mount
   useEffect(() => {
@@ -91,27 +92,35 @@ export default function PlaygroundView({
       try {
         const saved = window.localStorage.getItem(THREADS_STORAGE_KEY);
         if (saved) {
-          const parsed = JSON.parse(saved) as ChatThread[];
-          if (Array.isArray(parsed) && parsed.length > 0) {
+          const parsed = JSON.parse(saved) as unknown;
+          const validThreads = Array.isArray(parsed)
+            ? (parsed as ChatThread[]).filter(
+                (t) => t && typeof t === 'object' && typeof t.id === 'string' && Array.isArray(t.messages)
+              )
+            : [];
+          if (validThreads.length > 0) {
             if (initialModel && initialModel.trim()) {
               const fresh = createThread(initialModel.trim());
-              setThreads([fresh, ...parsed.filter((t) => t.messages.length > 0).slice(0, 24)]);
+              setThreads([fresh, ...validThreads.filter((t) => t.messages.length > 0).slice(0, 24)]);
               setActiveThreadId(fresh.id);
             } else {
-              setThreads(parsed.slice(0, 25));
-              setActiveThreadId(parsed[0].id);
-              setModel(parsed[0].model || 'gpt-4o-mini');
+              setThreads(validThreads.slice(0, 25));
+              setActiveThreadId(validThreads[0].id);
+              setModel(validThreads[0].model || 'gpt-4o-mini');
             }
           }
         }
       } catch {
         // ignore invalid storage state
+      } finally {
+        threadsHydratedRef.current = true;
       }
     });
     return () => window.cancelAnimationFrame(rafId);
   }, [initialModel]);
 
   useEffect(() => {
+    if (!threadsHydratedRef.current) return;
     try {
       window.localStorage.setItem(THREADS_STORAGE_KEY, JSON.stringify(threads.slice(0, 25)));
     } catch {

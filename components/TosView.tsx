@@ -13,7 +13,7 @@ import {
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
-import { CURRENT_TOS_VERSION } from '@/lib/security';
+import { CURRENT_TOS_VERSION } from '@/lib/constants';
 import type { ActiveView } from '@/lib/types';
 
 interface TosViewProps {

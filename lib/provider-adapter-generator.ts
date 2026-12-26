@@ -3,14 +3,12 @@ import { CODE_PLACEHOLDERS } from './code-adapter-meta';
 import { validateCodeAdapterSource } from './code-adapter';
 import { containsControlChars } from './security';
 import { crawlUrlWithPlaywright, duckDuckGoSearch } from './web-tools';
+import type { GroundedSource } from './types';
 
 export const ADAPTER_GENERATOR_MODEL_ID = 'gemini-3.5-flash-lite';
 const MAX_TOOL_TURNS = 6;
 
-export interface GroundedSource {
-  url: string;
-  title?: string;
-}
+export type { GroundedSource };
 
 export interface GeneratedAdapterSuccess {
   ok: true;

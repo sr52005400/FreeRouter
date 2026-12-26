@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Check,
@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import SyntaxHighlightedCode from '../SyntaxHighlightedCode';
 import { detectLanguageFromPath } from '@/lib/syntax-highlight';
-import type { WorkspaceFileEntry } from '@/lib/agent-container';
+import type { WorkspaceFileEntry } from '@/lib/types';
 
 type InspectorTab = 'files' | 'terminal' | 'preview';
 
@@ -69,8 +69,45 @@ export default function WorkspaceInspector({
   const [terminalLogs, setTerminalLogs] = useState<TerminalLogItem[]>([]);
   const [previewNonce, setPreviewNonce] = useState(0);
 
+  const selectedPathRef = useRef<string | null>(null);
+  const editModeRef = useRef(false);
+  const lastSessionIdRef = useRef<string | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    selectedPathRef.current = selectedPath;
+  }, [selectedPath]);
+
+  useEffect(() => {
+    editModeRef.current = editMode;
+  }, [editMode]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (lastSessionIdRef.current === sessionId) return;
+    lastSessionIdRef.current = sessionId;
+    selectedPathRef.current = null;
+    editModeRef.current = false;
+    setSelectedPath(null);
+    setFileContent('');
+    setFileError(null);
+    setEditMode(false);
+    setSaveSuccess(false);
+    setNewFilePath('');
+    setTerminalLogs([]);
+    setPreviewNonce((n) => n + 1);
+  }, [sessionId]);
+
   const loadFile = async (targetPath: string) => {
     if (!sessionId) return;
+    selectedPathRef.current = targetPath;
     setSelectedPath(targetPath);
     setFileLoading(true);
     setFileError(null);
@@ -87,33 +124,42 @@ export default function WorkspaceInspector({
         error?: string;
       } | null;
 
+      if (selectedPathRef.current !== targetPath) return;
       if (!res.ok || !data?.file) {
         setFileError(data?.error || 'Could not load file.');
         return;
       }
       setFileContent(data.file.content);
     } catch (err) {
-      setFileError(err instanceof Error ? err.message : 'Unable to read file.');
+      if (selectedPathRef.current === targetPath) {
+        setFileError(err instanceof Error ? err.message : 'Unable to read file.');
+      }
     } finally {
-      setFileLoading(false);
+      if (selectedPathRef.current === targetPath) {
+        setFileLoading(false);
+      }
     }
   };
 
   useEffect(() => {
     if (!sessionId || files.length === 0) return;
-    const exists = selectedPath && files.some((f) => f.path === selectedPath && f.type === 'file');
-    const targetPath = exists
-      ? selectedPath
+    const current = selectedPathRef.current;
+    const currentExists = current && files.some((f) => f.path === current && f.type === 'file');
+    if (currentExists && editModeRef.current) return;
+
+    const targetPath = currentExists
+      ? current
       : files.find((f) => f.path === 'index.html' && f.type === 'file')?.path ||
         files.find((f) => f.type === 'file')?.path;
     if (!targetPath) return;
+    if (currentExists && current === targetPath && refreshKey === 0) return;
 
     let cancelled = false;
     async function loadDefault() {
+      selectedPathRef.current = targetPath!;
       setSelectedPath(targetPath!);
       setFileLoading(true);
       setFileError(null);
-      setEditMode(false);
       setSaveSuccess(false);
       try {
         const res = await fetch(
@@ -124,18 +170,18 @@ export default function WorkspaceInspector({
           file?: { path: string; content: string };
           error?: string;
         } | null;
-        if (cancelled) return;
+        if (cancelled || selectedPathRef.current !== targetPath) return;
         if (!res.ok || !data?.file) {
           setFileError(data?.error || 'Could not load file.');
           return;
         }
         setFileContent(data.file.content);
       } catch (err) {
-        if (!cancelled) {
+        if (!cancelled && selectedPathRef.current === targetPath) {
           setFileError(err instanceof Error ? err.message : 'Unable to read file.');
         }
       } finally {
-        if (!cancelled) {
+        if (!cancelled && selectedPathRef.current === targetPath) {
           setFileLoading(false);
         }
       }
@@ -145,7 +191,7 @@ export default function WorkspaceInspector({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, files, selectedPath, refreshKey]);
+  }, [sessionId, files, refreshKey]);
 
   const handleSaveFile = async () => {
     if (!sessionId || !selectedPath) return;
@@ -172,7 +218,8 @@ export default function WorkspaceInspector({
       setSaveSuccess(true);
       setPreviewNonce((n) => n + 1);
       await onRefreshFiles();
-      setTimeout(() => setSaveSuccess(false), 1800);
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = setTimeout(() => setSaveSuccess(false), 1800);
     } catch (err) {
       setFileError(err instanceof Error ? err.message : 'Save failed.');
     } finally {
@@ -197,16 +244,25 @@ export default function WorkspaceInspector({
           content: '',
         }),
       });
-      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        file?: { path: string };
+        error?: string;
+      } | null;
       if (!res.ok || !data?.ok) {
         setFileError(data?.error || 'Could not create file.');
         return;
       }
+      const createdPath = data.file?.path || clean;
       setNewFilePath('');
-      await onRefreshFiles();
-      setSelectedPath(clean);
+      selectedPathRef.current = createdPath;
+      editModeRef.current = true;
+      setSelectedPath(createdPath);
       setFileContent('');
       setEditMode(true);
+      await onRefreshFiles();
+    } catch (err) {
+      setFileError(err instanceof Error ? err.message : 'Could not create file.');
     } finally {
       setCreatingFile(false);
     }
@@ -215,6 +271,7 @@ export default function WorkspaceInspector({
   const handleDeleteFile = async (targetPath: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (!sessionId) return;
+    setFileError(null);
     try {
       const res = await fetch('/api/freeagent/files', {
         method: 'POST',
@@ -225,16 +282,22 @@ export default function WorkspaceInspector({
           path: targetPath,
         }),
       });
-      if (res.ok) {
-        if (selectedPath === targetPath) {
-          setSelectedPath(null);
-          setFileContent('');
-        }
-        setPreviewNonce((n) => n + 1);
-        await onRefreshFiles();
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!res.ok) {
+        setFileError(data?.error || 'Could not delete file.');
+        return;
       }
-    } catch {
-      // ignore transient failure
+      if (selectedPath === targetPath) {
+        selectedPathRef.current = null;
+        editModeRef.current = false;
+        setSelectedPath(null);
+        setFileContent('');
+        setEditMode(false);
+      }
+      setPreviewNonce((n) => n + 1);
+      await onRefreshFiles();
+    } catch (err) {
+      setFileError(err instanceof Error ? err.message : 'Could not delete file.');
     }
   };
 

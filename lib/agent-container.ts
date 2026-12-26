@@ -15,28 +15,21 @@ import {
   truncateOutput,
   validateTerminalCommand,
 } from './agent-validation';
+import type {
+  AgentSessionInfo,
+  ContainerBackend,
+  PublishedAppRecord,
+  WorkspaceFileEntry,
+} from './types';
 
 const execFileAsync = promisify(execFile);
 
-export type ContainerBackend = 'docker' | 'sandbox';
-
-export interface AgentSessionInfo {
-  sessionId: string;
-  backend: ContainerBackend;
-  containerName: string;
-  image: string | null;
-  createdAt: number;
-  lastActiveAt: number;
-  fileCount: number;
-}
-
-export interface WorkspaceFileEntry {
-  path: string;
-  name: string;
-  type: 'file' | 'directory';
-  size: number;
-  modifiedAt: number;
-}
+export type {
+  AgentSessionInfo,
+  ContainerBackend,
+  PublishedAppRecord,
+  WorkspaceFileEntry,
+};
 
 export interface TerminalExecResult {
   ok: boolean;
@@ -46,17 +39,6 @@ export interface TerminalExecResult {
   durationMs: number;
   backend: ContainerBackend;
   blocked?: boolean;
-}
-
-export interface PublishedAppRecord {
-  domain: string;
-  url: string;
-  publishedAt: number;
-  fileCount: number;
-  totalBytes: number;
-  hasIndexHtml: boolean;
-  sourceSessionId: string;
-  entryFile: string;
 }
 
 interface InternalSession {
@@ -70,8 +52,13 @@ interface InternalSession {
 }
 
 const DEFAULT_DOCKER_IMAGE = process.env.FREEAGENT_DOCKER_IMAGE?.trim() || 'node:20-alpine';
-const SESSIONS_ROOT = path.join(os.tmpdir(), 'freerouter-agent-sessions');
-const PUBLISHED_ROOT = path.join(process.cwd(), '.freerouter-data', 'apps', 'public');
+const SESSIONS_ROOT = path.resolve(
+  process.env.FREEAGENT_SESSIONS_DIR?.trim() || path.join(os.tmpdir(), 'freerouter-agent-sessions')
+);
+const PUBLISHED_ROOT = path.resolve(
+  process.env.FREEAGENT_DATA_DIR?.trim() ||
+    path.join(process.cwd(), '.freerouter-data', 'apps', 'public')
+);
 const DOCKER_PROBE_TTL_MS = 60_000;
 
 declare global {
@@ -318,14 +305,15 @@ export async function destroySession(sessionId: string): Promise<boolean> {
 
 async function verifyNoSymlinkEscape(rootDir: string, candidatePath: string): Promise<boolean> {
   try {
-    const realRoot = await fs.realpath(rootDir);
-    let checkTarget = candidatePath;
+    const normalizedRoot = path.resolve(rootDir);
+    const realRoot = await fs.realpath(normalizedRoot);
+    let checkTarget = path.resolve(candidatePath);
     try {
       const realTarget = await fs.realpath(checkTarget);
       return realTarget === realRoot || realTarget.startsWith(realRoot + path.sep);
     } catch {
-      checkTarget = path.dirname(candidatePath);
-      while (checkTarget.length >= rootDir.length) {
+      checkTarget = path.dirname(checkTarget);
+      while (checkTarget === normalizedRoot || checkTarget.startsWith(normalizedRoot + path.sep)) {
         try {
           const realParent = await fs.realpath(checkTarget);
           return realParent === realRoot || realParent.startsWith(realRoot + path.sep);
@@ -456,10 +444,80 @@ export async function deleteWorkspaceEntry(
   return { path: safe.relativePath, deleted: true };
 }
 
+async function resolveAssetFile(
+  rootDir: string,
+  candidatePath: string,
+  options?: { allowSpaFallback?: boolean; spaEntryFile?: string }
+): Promise<{ ok: true; absolutePath: string; relativePath: string } | { ok: false; status: number }> {
+  const tryCandidates: string[] = [candidatePath];
+  if (!path.extname(candidatePath)) {
+    tryCandidates.push(path.join(candidatePath, 'index.html'));
+    tryCandidates.push(`${candidatePath}.html`);
+  }
+
+  for (const candidate of tryCandidates) {
+    const okReal = await verifyNoSymlinkEscape(rootDir, candidate);
+    if (!okReal) continue;
+    try {
+      const stat = await fs.stat(candidate);
+      if (stat.isDirectory()) {
+        const idx = path.join(candidate, 'index.html');
+        if (await verifyNoSymlinkEscape(rootDir, idx)) {
+          const idxStat = await fs.stat(idx);
+          if (idxStat.isFile()) {
+            return {
+              ok: true,
+              absolutePath: idx,
+              relativePath: path.relative(rootDir, idx).replace(/\\/g, '/'),
+            };
+          }
+        }
+        continue;
+      }
+      if (stat.isFile()) {
+        return {
+          ok: true,
+          absolutePath: candidate,
+          relativePath: path.relative(rootDir, candidate).replace(/\\/g, '/'),
+        };
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+
+  if (options?.allowSpaFallback && !path.extname(candidatePath)) {
+    const normalizedRoot = path.resolve(rootDir);
+    const entry = path.resolve(normalizedRoot, options.spaEntryFile || 'index.html');
+    if (
+      entry.startsWith(normalizedRoot + path.sep) &&
+      (await verifyNoSymlinkEscape(normalizedRoot, entry))
+    ) {
+      try {
+        const entryStat = await fs.stat(entry);
+        if (entryStat.isFile()) {
+          return {
+            ok: true,
+            absolutePath: entry,
+            relativePath: path.relative(rootDir, entry).replace(/\\/g, '/'),
+          };
+        }
+      } catch {
+        // fall through to 404
+      }
+    }
+  }
+
+  return { ok: false, status: 404 };
+}
+
 export async function readWorkspaceRawAsset(
   sessionId: string,
   assetPath: string
-): Promise<{ ok: true; data: Buffer; contentType: string } | { ok: false; status: number }> {
+): Promise<
+  | { ok: true; data: Buffer; contentType: string; resolvedPath: string }
+  | { ok: false; status: number }
+> {
   const clean = sanitizeSessionId(sessionId);
   if (!clean) return { ok: false, status: 400 };
   const session = await ensureSession(clean);
@@ -470,17 +528,22 @@ export async function readWorkspaceRawAsset(
   const okReal = await verifyNoSymlinkEscape(session.workspaceDir, safe.absolutePath);
   if (!okReal) return { ok: false, status: 403 };
 
-  let target = safe.absolutePath;
+  const resolved = await resolveAssetFile(session.workspaceDir, safe.absolutePath, {
+    allowSpaFallback: true,
+    spaEntryFile: 'index.html',
+  });
+  if (!resolved.ok) return resolved;
+
   try {
-    const stat = await fs.stat(target);
-    if (stat.isDirectory()) {
-      target = path.join(target, 'index.html');
-    }
-    const finalStat = await fs.stat(target);
-    if (!finalStat.isFile()) return { ok: false, status: 404 };
+    const finalStat = await fs.stat(resolved.absolutePath);
     if (finalStat.size > MAX_PUBLISHED_TOTAL_BYTES) return { ok: false, status: 413 };
-    const data = await fs.readFile(target);
-    return { ok: true, data, contentType: inferMimeType(target) };
+    const data = await fs.readFile(resolved.absolutePath);
+    return {
+      ok: true,
+      data,
+      contentType: inferMimeType(resolved.absolutePath),
+      resolvedPath: resolved.relativePath,
+    };
   } catch {
     return { ok: false, status: 404 };
   }
@@ -638,12 +701,18 @@ export async function publishSessionToDomain(params: {
       .access(path.join(sourceDir, 'index.html'))
       .then(() => true)
       .catch(() => false);
-    const hasDistIndex = await fs
-      .access(path.join(sourceDir, 'dist', 'index.html'))
-      .then(() => true)
-      .catch(() => false);
-    if (!hasRootIndex && hasDistIndex) {
-      sourceDir = path.join(sourceDir, 'dist');
+    if (!hasRootIndex) {
+      for (const candidateDir of ['dist', 'build', 'out', 'public']) {
+        const candidatePath = path.join(sourceDir, candidateDir);
+        const hasIndex = await fs
+          .access(path.join(candidatePath, 'index.html'))
+          .then(() => true)
+          .catch(() => false);
+        if (hasIndex) {
+          sourceDir = candidatePath;
+          break;
+        }
+      }
     }
   }
 
@@ -673,11 +742,13 @@ export async function publishSessionToDomain(params: {
       .catch(() => false);
 
     let entryFile = 'index.html';
+    let hasAnyHtml = hasIndexHtml;
     if (!hasIndexHtml) {
       const topFiles = await fs.readdir(stageDir);
       const firstHtml = topFiles.find((f) => f.toLowerCase().endsWith('.html'));
       if (firstHtml) {
         entryFile = firstHtml;
+        hasAnyHtml = true;
       }
     }
 
@@ -687,7 +758,7 @@ export async function publishSessionToDomain(params: {
       publishedAt: Date.now(),
       fileCount: counters.files,
       totalBytes: counters.bytes,
-      hasIndexHtml: hasIndexHtml || entryFile.endsWith('.html'),
+      hasIndexHtml: hasAnyHtml,
       sourceSessionId: session.sessionId,
       entryFile,
     };
@@ -698,8 +769,23 @@ export async function publishSessionToDomain(params: {
       'utf8'
     );
 
-    await fs.rm(targetDir, { recursive: true, force: true });
-    await fs.rename(stageDir, targetDir);
+    const backupDir = path.resolve(PUBLISHED_ROOT, `.backup-${randomUUID().slice(0, 8)}`);
+    let backedUp = false;
+    try {
+      if (republished) {
+        await fs.rename(targetDir, backupDir);
+        backedUp = true;
+      }
+      await fs.rename(stageDir, targetDir);
+      if (backedUp) {
+        await fs.rm(backupDir, { recursive: true, force: true }).catch(() => {});
+      }
+    } catch (swapErr) {
+      if (backedUp) {
+        await fs.rename(backupDir, targetDir).catch(() => {});
+      }
+      throw swapErr;
+    }
 
     return { ok: true, record, republished };
   } catch (err) {
@@ -729,7 +815,7 @@ export async function listPublishedApps(): Promise<PublishedAppRecord[]> {
         // skip incomplete folder
       }
     }
-    return records.sort((a, b) => b.publishedAt - a.publishedAt);
+    return records.sort((a, b) => (Number(b.publishedAt) || 0) - (Number(a.publishedAt) || 0));
   } catch {
     return [];
   }
@@ -738,7 +824,10 @@ export async function listPublishedApps(): Promise<PublishedAppRecord[]> {
 export async function readPublishedAppAsset(
   rawDomain: string,
   rawAssetPath = ''
-): Promise<{ ok: true; data: Buffer; contentType: string } | { ok: false; status: number }> {
+): Promise<
+  | { ok: true; data: Buffer; contentType: string; resolvedPath: string }
+  | { ok: false; status: number }
+> {
   const domainCheck = normalizePublishDomain(rawDomain);
   if (!domainCheck.ok) return { ok: false, status: 400 };
 
@@ -760,34 +849,48 @@ export async function readPublishedAppAsset(
     return { ok: false, status: 404 };
   }
 
-  let assetToRead = rawAssetPath.trim().replace(/^\/+/, '');
-  if (!assetToRead) {
-    try {
-      const meta = JSON.parse(
-        await fs.readFile(path.join(siteDir, '.freerouter-meta.json'), 'utf8')
-      ) as Partial<PublishedAppRecord>;
-      assetToRead = meta.entryFile || 'index.html';
-    } catch {
-      assetToRead = 'index.html';
+  let entryFile = 'index.html';
+  try {
+    const meta = JSON.parse(
+      await fs.readFile(path.join(siteDir, '.freerouter-meta.json'), 'utf8')
+    ) as Partial<PublishedAppRecord>;
+    if (typeof meta.entryFile === 'string' && meta.entryFile.trim()) {
+      const safeEntry = resolveSafeWorkspacePath(siteDir, meta.entryFile);
+      if (safeEntry.ok && !safeEntry.relativePath.includes('.freerouter-meta.json')) {
+        entryFile = safeEntry.relativePath;
+      }
     }
+  } catch {
+    entryFile = 'index.html';
   }
 
+  const assetToRead = rawAssetPath.trim().replace(/^\/+/, '') || entryFile;
   const safe = resolveSafeWorkspacePath(siteDir, assetToRead);
   if (!safe.ok) return { ok: false, status: 400 };
 
   const okReal = await verifyNoSymlinkEscape(siteDir, safe.absolutePath);
   if (!okReal) return { ok: false, status: 403 };
 
-  let target = safe.absolutePath;
+  const resolved = await resolveAssetFile(siteDir, safe.absolutePath, {
+    allowSpaFallback: true,
+    spaEntryFile: entryFile,
+  });
+  if (!resolved.ok) return resolved;
+
+  if (resolved.relativePath.includes('.freerouter-meta.json')) {
+    return { ok: false, status: 404 };
+  }
+
   try {
-    const stat = await fs.stat(target);
-    if (stat.isDirectory()) {
-      target = path.join(target, 'index.html');
-    }
-    const finalStat = await fs.stat(target);
-    if (!finalStat.isFile()) return { ok: false, status: 404 };
-    const data = await fs.readFile(target);
-    return { ok: true, data, contentType: inferMimeType(target) };
+    const finalStat = await fs.stat(resolved.absolutePath);
+    if (finalStat.size > MAX_PUBLISHED_TOTAL_BYTES) return { ok: false, status: 413 };
+    const data = await fs.readFile(resolved.absolutePath);
+    return {
+      ok: true,
+      data,
+      contentType: inferMimeType(resolved.absolutePath),
+      resolvedPath: resolved.relativePath,
+    };
   } catch {
     return { ok: false, status: 404 };
   }

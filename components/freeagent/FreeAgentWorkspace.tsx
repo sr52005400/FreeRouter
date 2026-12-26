@@ -30,10 +30,10 @@ import PublishModal from './PublishModal';
 import WorkspaceInspector from './WorkspaceInspector';
 import type {
   AgentSessionInfo,
+  AgentToolActivity,
   PublishedAppRecord,
   WorkspaceFileEntry,
-} from '@/lib/agent-container';
-import type { AgentToolActivity } from '@/lib/freeagent-harness';
+} from '@/lib/types';
 import type { LiveApiModelEntry } from '@/lib/models-list';
 
 interface AgentChatEntry {
@@ -124,7 +124,7 @@ export default function FreeAgentWorkspace() {
       );
       if (!res.ok) return;
       const data = (await res.json()) as { files?: WorkspaceFileEntry[] };
-      if (Array.isArray(data.files)) {
+      if (activeSessionIdRef.current === targetSessionId && Array.isArray(data.files)) {
         setFiles(data.files);
       }
     } catch {
@@ -238,6 +238,8 @@ export default function FreeAgentWorkspace() {
 
     try {
       if (prevId) {
+        activeSessionIdRef.current = null;
+        setSession(null);
         await fetch(`/api/freeagent/session?sessionId=${encodeURIComponent(prevId)}`, {
           method: 'DELETE',
         }).catch(() => {});
@@ -295,12 +297,14 @@ export default function FreeAgentWorkspace() {
     setInput('');
     setRunning(true);
 
+    const requestSessionId = activeSessionIdRef.current;
+
     try {
       const res = await fetch('/api/freeagent/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          sessionId: activeSessionIdRef.current,
+          sessionId: requestSessionId,
           model: model.trim() || 'gpt-4o-mini',
           messages: nextHistory
             .filter((m) => m.content.trim())
@@ -316,6 +320,11 @@ export default function FreeAgentWorkspace() {
         session?: AgentSessionInfo;
         error?: string;
       } | null;
+
+      // Ignore stale responses if the user started a fresh session mid-flight.
+      if (requestSessionId && activeSessionIdRef.current !== requestSessionId) {
+        return;
+      }
 
       if (data?.session) {
         activeSessionIdRef.current = data.session.sessionId;
@@ -350,6 +359,9 @@ export default function FreeAgentWorkspace() {
       await refreshFilesFor(sid);
       setWorkspaceRefreshKey((k) => k + 1);
     } catch (err) {
+      if (requestSessionId && activeSessionIdRef.current !== requestSessionId) {
+        return;
+      }
       setMessages((prev) => [
         ...prev,
         {

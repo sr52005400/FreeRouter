@@ -16,7 +16,14 @@ export async function POST(req: NextRequest) {
   try {
     let rawBody: unknown = undefined;
     try {
+      const contentLength = Number(req.headers.get('content-length') || '0');
+      if (Number.isFinite(contentLength) && contentLength > 8192) {
+        return NextResponse.json({ error: 'Request body too large.' }, { status: 413 });
+      }
       const text = await req.text();
+      if (text.length > 8192) {
+        return NextResponse.json({ error: 'Request body too large.' }, { status: 413 });
+      }
       if (text.trim()) {
         rawBody = JSON.parse(text);
       }

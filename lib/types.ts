@@ -102,3 +102,49 @@ export interface ResolveModelResponse {
     top_alternatives?: Array<{ modelId: string; score: number }>;
   }>;
 }
+
+export interface GroundedSource {
+  url: string;
+  title?: string;
+}
+
+export type ContainerBackend = 'docker' | 'sandbox';
+
+export interface AgentSessionInfo {
+  sessionId: string;
+  backend: ContainerBackend;
+  containerName: string;
+  image: string | null;
+  createdAt: number;
+  lastActiveAt: number;
+  fileCount: number;
+}
+
+export interface WorkspaceFileEntry {
+  path: string;
+  name: string;
+  type: 'file' | 'directory';
+  size: number;
+  modifiedAt: number;
+}
+
+export interface PublishedAppRecord {
+  domain: string;
+  url: string;
+  publishedAt: number;
+  fileCount: number;
+  totalBytes: number;
+  hasIndexHtml: boolean;
+  sourceSessionId: string;
+  entryFile: string;
+}
+
+export interface AgentToolActivity {
+  id: string;
+  tool: 'fs_list' | 'fs_read' | 'fs_write' | 'fs_delete' | 'terminal_exec' | 'web_search';
+  summary: string;
+  inputPreview: string;
+  outputPreview: string;
+  status: 'ok' | 'error';
+  timestamp: number;
+}

@@ -13,16 +13,9 @@ import {
 import { handleOpenAiPassthrough } from './proxy-handler';
 import { redactSensitiveTokens } from './security';
 import { duckDuckGoSearch } from './web-tools';
+import type { AgentToolActivity } from './types';
 
-export interface AgentToolActivity {
-  id: string;
-  tool: 'fs_list' | 'fs_read' | 'fs_write' | 'fs_delete' | 'terminal_exec' | 'web_search';
-  summary: string;
-  inputPreview: string;
-  outputPreview: string;
-  status: 'ok' | 'error';
-  timestamp: number;
-}
+export type { AgentToolActivity };
 
 export interface AgentChatMessageInput {
   role: 'user' | 'assistant';
@@ -247,23 +240,35 @@ export async function runFreeAgentTurn(params: {
             command: z.string().min(1).max(2000).describe('Shell command to execute in workspace root.'),
           }),
           execute: async ({ command }) => {
-            const execRes = await executeInSession(params.sessionId, command);
-            const combinedOut = [execRes.stdout, execRes.stderr].filter(Boolean).join('\n').trim();
-            recordActivity(steps, {
-              tool: 'terminal_exec',
-              summary: execRes.ok
-                ? `Ran command (${execRes.durationMs} ms)`
-                : `Command exited ${execRes.exitCode}`,
-              inputPreview: command,
-              outputPreview: combinedOut || `(exit ${execRes.exitCode})`,
-              status: execRes.ok ? 'ok' : 'error',
-            });
-            return {
-              ok: execRes.ok,
-              exitCode: execRes.exitCode,
-              stdout: execRes.stdout.slice(0, 12_000),
-              stderr: execRes.stderr.slice(0, 4_000),
-            };
+            try {
+              const execRes = await executeInSession(params.sessionId, command);
+              const combinedOut = [execRes.stdout, execRes.stderr].filter(Boolean).join('\n').trim();
+              recordActivity(steps, {
+                tool: 'terminal_exec',
+                summary: execRes.ok
+                  ? `Ran command (${execRes.durationMs} ms)`
+                  : `Command exited ${execRes.exitCode}`,
+                inputPreview: command,
+                outputPreview: combinedOut || `(exit ${execRes.exitCode})`,
+                status: execRes.ok ? 'ok' : 'error',
+              });
+              return {
+                ok: execRes.ok,
+                exitCode: execRes.exitCode,
+                stdout: execRes.stdout.slice(0, 12_000),
+                stderr: execRes.stderr.slice(0, 4_000),
+              };
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : 'Terminal execution failed.';
+              recordActivity(steps, {
+                tool: 'terminal_exec',
+                summary: 'Terminal execution error',
+                inputPreview: command,
+                outputPreview: msg,
+                status: 'error',
+              });
+              return { ok: false, exitCode: 1, stdout: '', stderr: msg };
+            }
           },
         }),
         web_search: tool({
@@ -273,21 +278,33 @@ export async function runFreeAgentTurn(params: {
             maxResults: z.number().int().min(1).max(10).optional(),
           }),
           execute: async ({ query, maxResults }) => {
-            const searchRes = await duckDuckGoSearch(query, maxResults ?? 6);
-            recordActivity(steps, {
-              tool: 'web_search',
-              summary: `DuckDuckGo search: ${searchRes.results.length} result${searchRes.results.length === 1 ? '' : 's'}`,
-              inputPreview: query,
-              outputPreview:
-                searchRes.results
-                  .slice(0, 3)
-                  .map((r) => `${r.title} (${r.url})`)
-                  .join('\n') ||
-                searchRes.note ||
-                'No results',
-              status: searchRes.ok ? 'ok' : 'error',
-            });
-            return searchRes;
+            try {
+              const searchRes = await duckDuckGoSearch(query, maxResults ?? 6);
+              recordActivity(steps, {
+                tool: 'web_search',
+                summary: `DuckDuckGo search: ${searchRes.results.length} result${searchRes.results.length === 1 ? '' : 's'}`,
+                inputPreview: query,
+                outputPreview:
+                  searchRes.results
+                    .slice(0, 3)
+                    .map((r) => `${r.title} (${r.url})`)
+                    .join('\n') ||
+                  searchRes.note ||
+                  'No results',
+                status: searchRes.ok ? 'ok' : 'error',
+              });
+              return searchRes;
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : 'Web search failed.';
+              recordActivity(steps, {
+                tool: 'web_search',
+                summary: 'DuckDuckGo search failed',
+                inputPreview: query,
+                outputPreview: msg,
+                status: 'error',
+              });
+              return { ok: false, provider: 'duckduckgo' as const, query, results: [], note: msg };
+            }
           },
         }),
       },

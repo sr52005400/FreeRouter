@@ -18,8 +18,8 @@ import {
   CODE_ADAPTER_TEMPLATES,
   CODE_PLACEHOLDERS,
 } from '@/lib/code-adapter-meta';
-import type { GroundedSource } from '@/lib/provider-adapter-generator';
-import { CURRENT_TOS_VERSION } from '@/lib/security';
+import type { GroundedSource } from '@/lib/types';
+import { CURRENT_TOS_VERSION } from '@/lib/constants';
 import { PROVIDER_TEMPLATES } from '@/lib/vault-helpers';
 import type { ProviderType, RateLimitUnit } from '@/lib/types';
 

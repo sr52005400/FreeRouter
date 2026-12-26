@@ -1,21 +1,41 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { AnimatePresence, MotionConfig, motion, useScroll, useSpring } from 'motion/react';
 import { Atom, LogOut, Menu, UserCheck, X } from 'lucide-react';
 import { AuthProvider, useAuth } from './AuthContext';
 import { ErrorBoundary } from './ErrorBoundary';
 import OverviewView from './OverviewView';
-import PlaygroundView from './PlaygroundView';
-import KeyVaultView from './KeyVaultView';
-import DocsView from './DocsView';
-import ChangelogView from './ChangelogView';
-import TosView from './TosView';
-import SuggestUpdateDialog from './SuggestUpdateDialog';
 import { getVaultStateAction } from '@/app/actions/vault';
 import { APP_VERSION } from '@/lib/changelog';
 import type { ActiveView, VaultPayload } from '@/lib/types';
+
+const TabLoadingFallback = () => (
+  <div className="min-h-[320px] flex items-center justify-center text-sm text-slate-500">
+    Loading view...
+  </div>
+);
+
+const PlaygroundView = dynamic(() => import('./PlaygroundView'), {
+  loading: TabLoadingFallback,
+});
+const KeyVaultView = dynamic(() => import('./KeyVaultView'), {
+  loading: TabLoadingFallback,
+});
+const DocsView = dynamic(() => import('./DocsView'), {
+  loading: TabLoadingFallback,
+});
+const ChangelogView = dynamic(() => import('./ChangelogView'), {
+  loading: TabLoadingFallback,
+});
+const TosView = dynamic(() => import('./TosView'), {
+  loading: TabLoadingFallback,
+});
+const SuggestUpdateDialog = dynamic(() => import('./SuggestUpdateDialog'), {
+  ssr: false,
+});
 
 const EMPTY_VAULT: VaultPayload = {
   providers: [],

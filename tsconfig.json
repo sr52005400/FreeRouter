@@ -40,6 +40,12 @@
   "exclude": [
     "node_modules",
     ".next",
-    ".next-dev"
+    ".next-dev",
+    ".aistudio",
+    ".playwright-cli",
+    ".freerouter-data",
+    "home",
+    "workspace",
+    "data"
   ]
 }

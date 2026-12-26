@@ -1,25 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readWorkspaceRawAsset } from '@/lib/agent-container';
 import { sanitizeSessionId } from '@/lib/agent-validation';
+import {
+  buildHostedAssetHeaders,
+  buildHostedPreflightHeaders,
+  rewriteHostedCss,
+  rewriteHostedHtml,
+} from '@/lib/public-hosting';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const SANDBOX_CSP =
-  "sandbox allow-scripts allow-forms allow-pointer-lock allow-modals; default-src 'self' 'unsafe-inline' 'unsafe-eval' data: blob: https: http:;";
-
-function injectBaseHref(html: string, baseHref: string): string {
-  if (/<base\s/i.test(html)) return html;
-  const tag = `<base href="${baseHref}" />`;
-  if (/<head[^>]*>/i.test(html)) {
-    return html.replace(/<head[^>]*>/i, (match) => `${match}\n  ${tag}`);
+function safeDecodeSegments(segments?: string[]): string | null {
+  if (!Array.isArray(segments) || segments.length === 0) return '';
+  try {
+    return segments.map((s) => decodeURIComponent(s)).join('/');
+  } catch {
+    return null;
   }
-  return `${tag}\n${html}`;
 }
 
-export async function GET(
-  _req: NextRequest,
-  context: { params: Promise<{ sessionId: string; asset?: string[] }> }
+async function handlePreviewRequest(
+  context: { params: Promise<{ sessionId: string; asset?: string[] }> },
+  method: 'GET' | 'HEAD'
 ) {
   const { sessionId: rawSessionId, asset } = await context.params;
   const sessionId = sanitizeSessionId(rawSessionId);
@@ -27,9 +30,12 @@ export async function GET(
     return NextResponse.json({ error: 'Invalid session ID.' }, { status: 400 });
   }
 
-  const assetPath = Array.isArray(asset) && asset.length > 0 ? asset.join('/') : '';
-  const result = await readWorkspaceRawAsset(sessionId, assetPath);
+  const assetPath = safeDecodeSegments(asset);
+  if (assetPath === null) {
+    return new NextResponse('Malformed asset path.', { status: 400 });
+  }
 
+  const result = await readWorkspaceRawAsset(sessionId, assetPath);
   if (!result.ok) {
     return new NextResponse(
       result.status === 404 ? 'File not found in workspace.' : 'Unable to load workspace asset.',
@@ -37,20 +43,43 @@ export async function GET(
     );
   }
 
-  const headers = new Headers({
-    'Content-Type': result.contentType,
-    'Content-Security-Policy': SANDBOX_CSP,
-    'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': 'no-store',
-  });
+  const headers = buildHostedAssetHeaders(result.contentType);
+  if (method === 'HEAD') {
+    return new NextResponse(null, { status: 200, headers });
+  }
 
+  const rootPrefix = `/api/freeagent/preview/${sessionId}`;
   if (result.contentType.startsWith('text/html')) {
-    const html = injectBaseHref(
+    const html = rewriteHostedHtml(
       result.data.toString('utf8'),
-      `/api/freeagent/preview/${sessionId}/`
+      rootPrefix,
+      result.resolvedPath
     );
     return new NextResponse(html, { status: 200, headers });
   }
 
+  if (result.contentType.startsWith('text/css')) {
+    const css = rewriteHostedCss(result.data.toString('utf8'), rootPrefix);
+    return new NextResponse(css, { status: 200, headers });
+  }
+
   return new NextResponse(new Uint8Array(result.data), { status: 200, headers });
+}
+
+export async function GET(
+  _req: NextRequest,
+  context: { params: Promise<{ sessionId: string; asset?: string[] }> }
+) {
+  return handlePreviewRequest(context, 'GET');
+}
+
+export async function HEAD(
+  _req: NextRequest,
+  context: { params: Promise<{ sessionId: string; asset?: string[] }> }
+) {
+  return handlePreviewRequest(context, 'HEAD');
+}
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: buildHostedPreflightHeaders() });
 }

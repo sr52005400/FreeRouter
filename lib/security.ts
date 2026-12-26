@@ -1,4 +1,4 @@
-export const CURRENT_TOS_VERSION = '2026-12-03';
+export { CURRENT_TOS_VERSION } from './constants';
 
 const CONTROL_CHAR_REGEX = /[\u0000-\u001f\u007f]/;
 const VALID_PROVIDER_ID_REGEX = /^[a-zA-Z0-9_-]{8,128}$/;
