@@ -24,7 +24,7 @@
 | Area | File | How It's Protected |
 |---|---|---|
 | Credential Encryption | `lib/crypto.ts` | Encrypts every contributed API key at rest with AES-256-GCM, a fresh 12-byte random IV, and a 16-byte authentication tag; plaintext keys exist only transiently in server RAM during active proxy requests. |
-| Cloud SQL Queries & Isolation | `lib/db.ts`, `src/db/index.ts` | Uses parameterized Drizzle ORM queries backed by Cloud SQL PostgreSQL; public views return only anonymized pool totals and latency telemetry. |
+| PostgreSQL Queries & Isolation | `lib/db.ts`, `src/db/index.ts` | Uses parameterized Drizzle ORM queries against PostgreSQL via `DATABASE_URL`, with verified production TLS and bounded connection pooling; public views return only anonymized pool totals and latency telemetry. Apply schema migrations with `npm run db:migrate` before deploying application instances. |
 | Server-Only Gemini & Master Secrets | `.env.example`, `lib/crypto.ts` | Confirmed `process.env.GEMINI_API_KEY` is never read, bundled, or emitted in any client or server artifact (`0` matches across source and `.next`/`.next-dev` bundles); `FREEROUTER_AES_KEY` stays strictly server-side. |
 | Firebase & Firestore Rules | `firestore.rules` | Enforces strict owner-only access (`request.auth.uid == userId`), verified email checks, immutable ownership/timestamp fields, bounded string lengths, and no collection listing. |
 | Security Response Headers | `next.config.ts` | Serves `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and HSTS across all routes without breaking iframe preview embedding. |

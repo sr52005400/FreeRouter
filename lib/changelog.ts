@@ -1,4 +1,4 @@
-export const APP_VERSION = 'v1.1.0';
+export const APP_VERSION = 'v1.1.1';
 
 export interface ChangelogChangeItem {
   category: 'Added' | 'Changed' | 'Removed' | 'Fixed';
@@ -15,6 +15,28 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
+  {
+    version: 'v1.1.1',
+    date: '2026-12-27',
+    channel: 'Release',
+    title: 'Production PostgreSQL Connection & Migrations',
+    summary:
+      'Standardizes PostgreSQL connectivity for independent database providers with verified TLS, bounded connection pooling, and repeatable Drizzle migrations.',
+    changes: [
+      {
+        category: 'Changed',
+        text: 'Replaced Cloud SQL-specific connection fields with a standard server-only DATABASE_URL for PostgreSQL.',
+      },
+      {
+        category: 'Added',
+        text: 'Enabled verified TLS by default in production, configurable bounded connection pooling, and PostgreSQL migration commands.',
+      },
+      {
+        category: 'Added',
+        text: 'Added an initial PostgreSQL schema migration for provider, user, and request-log tables.',
+      },
+    ],
+  },
   {
     version: 'v1.1.0',
     date: '2026-12-24',
