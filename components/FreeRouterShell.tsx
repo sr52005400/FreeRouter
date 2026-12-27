@@ -4,8 +4,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { AnimatePresence, MotionConfig, motion, useScroll, useSpring } from 'motion/react';
-import { Atom, LogOut, Menu, UserCheck, X } from 'lucide-react';
-import { AuthProvider, useAuth } from './AuthContext';
+import { Atom, Menu, X } from 'lucide-react';
+import { AuthProvider } from './AuthContext';
 import { ErrorBoundary } from './ErrorBoundary';
 import OverviewView from './OverviewView';
 import { getVaultStateAction } from '@/app/actions/vault';
@@ -53,8 +53,6 @@ const EMPTY_VAULT: VaultPayload = {
 };
 
 function FreeRouterWorkspace() {
-  const { user, loading: authLoading, signingIn, authError, clearAuthError, signInWithGoogle, signOut, getIdToken } =
-    useAuth();
   const originUrl = React.useSyncExternalStore(
     () => () => {},
     () => window.location.origin,
@@ -99,29 +97,22 @@ function FreeRouterWorkspace() {
 
   const fetchVault = useCallback(async () => {
     try {
-      const token = await getIdToken();
-      const data = await getVaultStateAction(token);
+      const data = await getVaultStateAction();
       setVault(data);
     } catch {
       // keep existing vault snapshot on transient action errors
     }
-  }, [getIdToken]);
+  }, []);
 
   useEffect(() => {
-    const currentKey = user?.uid ?? null;
-    if (loadedUidRef.current === currentKey && !authLoading) {
-      return;
+    if (loadedUidRef.current === null) {
+      loadedUidRef.current = 'loaded';
     }
-    if (loadedUidRef.current === null && currentKey === null) {
-      return;
-    }
-    loadedUidRef.current = currentKey;
 
     let active = true;
     const load = async () => {
       try {
-        const token = user ? await getIdToken() : null;
-        const data = await getVaultStateAction(token);
+        const data = await getVaultStateAction();
         if (active) {
           setVault(data);
         }
@@ -133,7 +124,7 @@ function FreeRouterWorkspace() {
     return () => {
       active = false;
     };
-  }, [user, authLoading, getIdToken]);
+  }, []);
 
   const navigate = useCallback((view: ActiveView, prefillModel?: string) => {
     setActiveView(view);
@@ -214,32 +205,6 @@ function FreeRouterWorkspace() {
           </nav>
 
           <div className="flex items-center gap-3 shrink-0">
-            {user ? (
-              <motion.button
-                type="button"
-                whileHover={{ y: -1 }}
-                whileTap={{ scale: 0.97 }}
-                onClick={signOut}
-                title="Signed in with Google (click to sign out)"
-                className="hidden sm:inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-slate-800 bg-white border border-slate-200/90 rounded-lg hover:bg-slate-50 hover:border-slate-300 shadow-2xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <UserCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span className="max-w-[140px] truncate">{user.displayName || 'Google Account'}</span>
-                <LogOut className="w-3.5 h-3.5 text-slate-400" />
-              </motion.button>
-            ) : (
-              <motion.button
-                type="button"
-                whileHover={{ y: -1 }}
-                whileTap={{ scale: 0.97 }}
-                onClick={signInWithGoogle}
-                disabled={signingIn}
-                className="hidden sm:inline-flex items-center px-4 py-2 text-xs font-semibold text-white bg-slate-950 rounded-lg hover:bg-slate-800 shadow-xs disabled:opacity-60 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {signingIn ? 'Signing in...' : 'Sign in with Google'}
-              </motion.button>
-            )}
-
             <button
               type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
@@ -292,56 +257,11 @@ function FreeRouterWorkspace() {
                 >
                   Suggest Update
                 </button>
-                <div className="pt-2 mt-2 border-t border-slate-100">
-                  {user ? (
-                    <button
-                      type="button"
-                      onClick={signOut}
-                      className="w-full text-left px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 rounded-lg"
-                    >
-                      Sign out
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={signInWithGoogle}
-                      disabled={signingIn}
-                      className="w-full px-4 py-2.5 text-xs font-semibold text-white bg-slate-950 rounded-lg disabled:opacity-60 disabled:cursor-not-allowed"
-                    >
-                      {signingIn ? 'Signing in...' : 'Sign in with Google'}
-                    </button>
-                  )}
-                </div>
               </div>
             </motion.div>
           )}
         </AnimatePresence>
       </header>
-
-      <AnimatePresence>
-        {authError && (activeView !== 'vault' || Boolean(user)) && (
-          <motion.div
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.16 }}
-            role="alert"
-            className="bg-red-50 border-b border-red-200 text-red-800 text-xs"
-          >
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4">
-              <span>{authError}</span>
-              <button
-                type="button"
-                onClick={clearAuthError}
-                aria-label="Dismiss authentication error"
-                className="text-red-700 hover:text-red-900 font-medium shrink-0 cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
 
       <main
         className={`flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 ${
