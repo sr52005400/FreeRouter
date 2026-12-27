@@ -10,7 +10,6 @@ import {
   writeWorkspaceFile,
   type ContainerBackend,
 } from './agent-container';
-import { handleOpenAiPassthrough } from './proxy-handler';
 import { redactSensitiveTokens } from './security';
 import { duckDuckGoSearch } from './web-tools';
 import type { AgentToolActivity } from './types';
@@ -54,6 +53,7 @@ function createInternalFreeRouterModel(modelId: string) {
       body: init?.body ?? undefined,
     });
 
+    const { handleOpenAiPassthrough } = await import('./proxy-handler');
     return handleOpenAiPassthrough(req, '/chat/completions');
   };
 
